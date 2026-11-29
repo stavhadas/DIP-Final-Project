@@ -13,7 +13,7 @@ Course constraints:
 
 The actual project is not chosen yet. `pipelines/example.py` is a placeholder that tracks a blob. The user tunes its `frequency_hz` by hand, so don't change it.
 
-Full infrastructure docs are in `docs/infra/`. Read the relevant page before changing a subsystem, and update it when behavior changes.
+Full infrastructure docs are in `docs/000 - Infrastructure/`. Read the relevant page before changing a subsystem, and update it when behavior changes.
 
 ## Environment & commands
 
@@ -44,7 +44,7 @@ There is no linter configured. Tests need no camera or display.
 - pump `app.processEvents()`
 - save a screenshot with `win.grab().save(...)`
 
-Text renders as boxes offscreen. See `docs/infra/testing.md`. Put smoke scripts in the scratchpad, not the repo.
+Text renders as boxes offscreen. See `docs/000 - Infrastructure/testing.md`. Put smoke scripts in the scratchpad, not the repo.
 
 ## Architecture (big picture)
 

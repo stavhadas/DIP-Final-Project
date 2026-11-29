@@ -4,7 +4,7 @@ Camera → chain of numbered image-processing blocks → result/game, with a GUI
 that has a **prod** mode (final output only) and a **debug** mode (every stage,
 overlays and labels, a dataflow diagram, live config, statistics, timing).
 
-**Full infrastructure documentation: [docs/infra/](docs/infra/README.md).**
+**Full infrastructure documentation: [docs/000 - Infrastructure/](docs/000%20-%20Infrastructure/README.md).**
 
 ## Setup
 
