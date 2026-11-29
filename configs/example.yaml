@@ -1,0 +1,24 @@
+pipeline:
+  frequency_hz: 30.0
+  timing_window: 60
+  stats_buffer_s: 30.0
+cam:
+  index: 0
+  width: 640
+  height: 480
+  mirror: true
+  backend: auto
+blur:
+  ksize: 7
+  sigma: 2.0
+mask:
+  method: binary
+  thresh: 150
+  block_size: 31
+  c: 5.0
+  invert: false
+blob:
+  min_area: 200
+  draw: true
+delay:
+  ms: 0.0

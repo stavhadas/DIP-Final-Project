@@ -1,0 +1,19 @@
+[project]
+name = "dip-final-project"
+version = "0.1.0"
+description = "Camera image-processing pipeline framework with a debug/prod GUI"
+requires-python = ">=3.11"
+dependencies = [
+    "numpy",
+    "opencv-python",
+    "PySide6",
+    "pyqtgraph",
+    "pyyaml",
+]
+
+[project.optional-dependencies]
+dev = ["pytest"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

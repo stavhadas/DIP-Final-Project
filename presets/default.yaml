@@ -1,0 +1,10 @@
+mode: debug
+selected_stages: [cam.image, mask.image, blob.image]
+focused_stage: null
+overlays: [blob.centroid, blob.bbox]
+labels: [blob.area, blob.time_ms, pipeline.fps]
+overlay_target: own
+central_tab: stages
+recorded: [blob.centroid.x, blob.centroid.y, pipeline.fps]
+group_plots: true
+window_state: null

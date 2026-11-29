@@ -1,0 +1,6 @@
+numpy
+opencv-python
+PySide6
+pyqtgraph
+pyyaml
+pytest
