@@ -4,6 +4,8 @@ Each stage is a node showing what it receives (inputs, with the stage/port they
 come from), what it outputs (with the live shape/dtype of each value), and the
 measurements it publishes. Edges run from an output port to the input ports
 that consume it. Data flows left -> right; column = longest path from a source.
+In a grouped pipeline each group is a labeled box, and groups follow each other
+left -> right (wrapping into bands only between groups).
 
 Mouse: wheel = zoom, drag = pan, double-click background = fit,
 double-click a node = show/hide that stage in the Stages tab.
@@ -43,9 +45,76 @@ def describe(v: Any) -> str:
     return type(v).__name__
 
 
-def _label(stage: str, numbers: dict[str, int]) -> str:
+GROUP_PAD = 18.0   # padding inside a group box
+GROUP_HEAD = 30.0  # group box header height
+GROUP_GAP = COL_GAP + 2 * GROUP_PAD   # horizontal gap between group boxes
+
+
+def _label(stage: str, numbers: dict[str, str]) -> str:
     n = numbers.get(stage)
     return f"[{n}] {stage}" if n is not None else stage
+
+
+class GroupBoxItem(QGraphicsItem):
+    """Rounded box behind a group's nodes: ``[1] preprocessing · 4.1 ms``."""
+
+    def __init__(self, name: str, index: int, description: str = ""):
+        super().__init__()
+        self.name, self.index, self.description = name, index, description
+        self.title = f"[{index}] {name}"
+        self.color = QColor(theme.series_color(index - 1))
+        self.rect = QRectF()
+        self.avg_ms: float | None = None
+        self.error = False
+        self.setZValue(-2)
+        self.setAcceptHoverEvents(True)
+        self.bold = QFont()
+        self.bold.setBold(True)
+        self.bold.setPointSizeF(self.bold.pointSizeF() + 1)
+        self._update_tooltip()
+
+    def set_rect(self, r: QRectF):
+        self.prepareGeometryChange()
+        self.rect = r
+
+    def boundingRect(self) -> QRectF:
+        return self.rect.adjusted(-2, -2, 2, 2)
+
+    def paint(self, p: QPainter, _opt, _w=None):
+        p.setRenderHint(QPainter.Antialiasing, True)
+        fill = QColor(self.color)
+        fill.setAlpha(22)
+        edge = QColor(theme.CRITICAL) if self.error else QColor(self.color)
+        if not self.error:
+            edge.setAlpha(140)
+        p.setPen(QPen(edge, 1.5))
+        p.setBrush(fill)
+        p.drawRoundedRect(self.rect, 10, 10)
+        head = QRectF(self.rect.x() + GROUP_PAD, self.rect.y() + 4,
+                      self.rect.width() - 2 * GROUP_PAD, GROUP_HEAD - 6)
+        p.setPen(Qt.NoPen)
+        p.setBrush(self.color)
+        p.drawRoundedRect(QRectF(head.x(), head.center().y() - 6, 4, 12), 2, 2)
+        p.setFont(self.bold)
+        p.setPen(QColor(theme.TEXT))
+        ms = f"   ·   avg {self.avg_ms:.2f} ms" if self.avg_ms is not None else ""
+        warn = "   ⚠" if self.error else ""
+        p.drawText(head.adjusted(12, 0, 0, 0), Qt.AlignLeft | Qt.AlignVCenter, self.title + ms + warn)
+
+    def set_state(self, snap: FrameSnapshot):
+        st = snap.timing.get("groups", {}).get(self.name)
+        self.avg_ms = st["avg"] if st else None
+        self.error = any(s in snap.errors for s in snap.groups.get(self.name, ()))
+        self._update_tooltip()
+        self.update()
+
+    def _update_tooltip(self):
+        tip = f"<b>group {self.title}</b>"
+        if self.description:
+            tip += f"<br>{self.description}"
+        if self.avg_ms is not None:
+            tip += f"<br>avg {self.avg_ms:.2f} ms per frame"
+        self.setToolTip(tip)
 
 
 class NodeItem(QGraphicsItem):
@@ -58,7 +127,7 @@ class NodeItem(QGraphicsItem):
         self.number = nums[stage]
         self.title = _label(stage, nums)
         self.block_type = type(block).__name__
-        self.color = QColor(theme.series_color(self.number - 1))
+        self.color = QColor(theme.number_color(self.number))   # grouped: the group's color
         # inputs: (port, optional, "from" text)
         self.inputs: list[tuple[str, bool, str]] = []
         for port in (*block.inputs, *block.optional_inputs):
@@ -73,6 +142,7 @@ class NodeItem(QGraphicsItem):
         self.avg_ms: float | None = None
         self.error = ""
         self.skipped = False
+        self.band_top = 0.0                   # y of the top of this node's band (set by layout)
         self.setAcceptHoverEvents(True)
         self.setCursor(Qt.PointingHandCursor)
         self.font = QFont()
@@ -239,7 +309,7 @@ class EdgeItem(QGraphicsPathItem):
             dx = max(50.0, abs(b.x() - a.x()) * 0.5)
             path.cubicTo(QPointF(a.x() + dx, a.y()), QPointF(b.x() - dx, b.y()), end)
         else:                                       # wraps to the next band: route through the gap
-            gap_y = self.dst.scenePos().y() - BAND_GAP / 2
+            gap_y = self.dst.band_top - BAND_GAP / 2    # middle of the gap above dst's band
             r, x_out, x_in = 14.0, a.x() + COL_GAP / 2, b.x() - COL_GAP / 2
             path.lineTo(x_out - r, a.y())
             path.quadTo(QPointF(x_out, a.y()), QPointF(x_out, a.y() + r))
@@ -313,31 +383,66 @@ class DataflowView(QGraphicsView):
                 e = EdgeItem(self.nodes[src], out, self.nodes[name], port)
                 self.scene().addItem(e)
                 self.edges.append(e)
+        # groups: a box per group; columns are laid out group by group
+        self.group_boxes: dict[str, GroupBoxItem] = {}
+        for g in pipeline.groups.values():
+            box = GroupBoxItem(g.name, g.index, g.description)
+            self.scene().addItem(box)
+            self.group_boxes[g.name] = box
+        self.grouped = bool(self.group_boxes)
         self.depth = self._depths()
         self.relayout()
 
     def _depths(self) -> dict[str, int]:
+        """Global column of each stage. Ungrouped: longest path from a source.
+        Grouped: the same, but counted inside each group, and groups follow each
+        other left -> right (a group's columns start after the previous group's)."""
+        group_of = self.pipeline.group_of if self.grouped else {}
         depth: dict[str, int] = {}
-        for name in self.pipeline.order:     # topological order: deps first
-            deps = [s for s, _ in self.pipeline.nodes[name].bindings.values()]
-            depth[name] = 1 + max((depth[d] for d in deps), default=-1)
+        local: dict[str, int] = {}
+        offset, current, width = 0, None, 0
+        for name in self.pipeline.order:     # topological order (groups in order): deps first
+            g = group_of.get(name)
+            if g != current:
+                offset += width
+                current, width = g, 0
+            deps = [s for s, _ in self.pipeline.nodes[name].bindings.values()
+                    if group_of.get(s) == g]
+            local[name] = 1 + max((local[d] for d in deps), default=-1)
+            depth[name] = offset + local[name]
+            width = max(width, local[name] + 1)
         return depth
 
-    def _bands(self, heights: dict[int, float], per_band: int) -> list[list[int]]:
-        cols = sorted(heights)
-        return [cols[i:i + per_band] for i in range(0, len(cols), per_band)]
+    def _units(self, cols: dict[int, list[str]]) -> list[list[int]]:
+        """Layout units that are never split across bands: a whole group, or (ungrouped)
+        a single column."""
+        if not self.grouped:
+            return [[c] for c in sorted(cols)]
+        units: dict[str, list[int]] = {}
+        for c in sorted(cols):
+            units.setdefault(self.pipeline.group_of[cols[c][0]], []).append(c)
+        return list(units.values())
 
-    def _best_per_band(self, heights: dict[int, float]) -> int:
-        """Long chains are wrapped into several bands (rows of columns); pick the
-        number of columns per band that gives the largest scale in the view."""
+    def _unit_width(self, unit: list[int]) -> float:
+        return len(unit) * W + (len(unit) - 1) * COL_GAP
+
+    def _bands(self, units: list[list[int]], per_band: int) -> list[list[list[int]]]:
+        return [units[i:i + per_band] for i in range(0, len(units), per_band)]
+
+    def _best_per_band(self, units: list[list[int]], heights: dict[int, float]) -> int:
+        """Long chains are wrapped into several bands (rows of units); pick the
+        number of units per band that gives the largest scale in the view."""
         vw, vh = self.viewport().width(), self.viewport().height()
         if vw < 200 or vh < 150:
             vw, vh = 1000, 600
-        best, best_scale = len(heights), 0.0
-        for m in range(1, len(heights) + 1):
-            bands = self._bands(heights, m)
-            width = m * W + (m - 1) * COL_GAP
-            height = sum(max(heights[c] for c in b) for b in bands) + BAND_GAP * (len(bands) - 1)
+        gap = GROUP_GAP if self.grouped else COL_GAP
+        extra_h = GROUP_HEAD + 2 * GROUP_PAD if self.grouped else 0.0
+        best, best_scale = len(units), 0.0
+        for m in range(1, len(units) + 1):
+            bands = self._bands(units, m)
+            width = max(sum(self._unit_width(u) for u in b) + gap * (len(b) - 1) for b in bands)
+            height = (sum(max(heights[c] for u in b for c in u) + extra_h for b in bands)
+                      + BAND_GAP * (len(bands) - 1))
             s = min(vw / width, vh / height)
             if s > best_scale * 1.05:     # prefer fewer bands unless clearly better
                 best, best_scale = m, s
@@ -349,15 +454,35 @@ class DataflowView(QGraphicsView):
             cols.setdefault(self.depth[name], []).append(name)
         heights = {c: sum(self.nodes[n].height() for n in names) + ROW_GAP * (len(names) - 1)
                    for c, names in cols.items()}
+        units = self._units(cols)
+        gap = GROUP_GAP if self.grouped else COL_GAP
+        top = GROUP_HEAD + GROUP_PAD if self.grouped else 0.0     # room for the box header
         y0 = 0.0
-        for band in self._bands(heights, self._best_per_band(heights)):
-            tallest = max(heights[c] for c in band)
-            for i, c in enumerate(band):
-                y = y0 + (tallest - heights[c]) / 2       # center each column in its band
-                for n in cols[c]:
-                    self.nodes[n].setPos(i * (W + COL_GAP), y)
-                    y += self.nodes[n].height() + ROW_GAP
-            y0 += tallest + BAND_GAP
+        for band in self._bands(units, self._best_per_band(units, heights)):
+            tallest = max(heights[c] for u in band for c in u)
+            x = 0.0
+            for unit in band:
+                for i, c in enumerate(unit):
+                    y = y0 + top + (tallest - heights[c]) / 2     # center each column in its band
+                    for n in cols[c]:
+                        node = self.nodes[n]
+                        node.setPos(x + i * (W + COL_GAP), y)
+                        node.band_top = y0
+                        y += node.height() + ROW_GAP
+                x += self._unit_width(unit) + gap
+            y0 += tallest + top + (GROUP_PAD if self.grouped else 0.0) + BAND_GAP
+        for g, box in self.group_boxes.items():
+            members = [self.nodes[s] for s in self.pipeline.groups[g].stages]
+            if not members:
+                box.setVisible(False)
+                continue
+            r = members[0].sceneBoundingRect()
+            for m in members[1:]:
+                r = r.united(m.sceneBoundingRect())
+            band_top = min(m.band_top for m in members)
+            box.set_rect(QRectF(r.x() - GROUP_PAD + DOT, band_top,
+                                r.width() + 2 * GROUP_PAD - 2 * DOT,
+                                max(r.bottom(), band_top) - band_top + GROUP_PAD))
         for e in self.edges:
             e.update_path()
         self.scene().setSceneRect(self.scene().itemsBoundingRect().adjusted(-40, -40, 40, 40))
@@ -373,6 +498,8 @@ class DataflowView(QGraphicsView):
         grew = False
         for item in self.nodes.values():
             grew |= item.set_state(snap)
+        for box in self.group_boxes.values():
+            box.set_state(snap)
         if grew:
             self.relayout()
         else:

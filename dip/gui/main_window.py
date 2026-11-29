@@ -16,7 +16,7 @@ from .debug.dataflow import DataflowView
 from .debug.overlay_panel import OverlayPanel
 from .debug.overrun_dialog import OverrunDialog
 from .debug.presets import Preset
-from .debug.stages import StageSidebar, StageView, stage_ids
+from .debug.stages import APP, StageSidebar, StageView, stage_ids
 from .debug.stats_panel import StatsPanel
 from .debug.timing_bar import TimingBar
 from .image_widget import ImageView
@@ -42,12 +42,14 @@ class ClickableLabel(QLabel):
 
 class MainWindow(QMainWindow):
     def __init__(self, runner: PipelineRunner, pipeline_name: str, mode: str = "debug",
-                 preset_path: str | None = None):
+                 preset_path: str | None = None, app_runner=None):
         super().__init__()
         self.runner = runner
         self.store = runner.store
         self.recorder = runner.recorder
         self.pipeline_name = pipeline_name
+        self.app_runner = app_runner            # active app (or None)
+        self._last_app_tick = -1
         self.mode = "debug"
         self.preset_path: Path | None = None
         self._debug_state: QByteArray | None = None
@@ -59,8 +61,11 @@ class MainWindow(QMainWindow):
         self.resize(1500, 950)
 
         ids = stage_ids(runner.pipeline)
+        if app_runner is not None:
+            ids.append((f"{APP}.image", APP, "image"))      # the app's rendered frame
         self._ids = ids
         numbers = dict(runner.pipeline.numbers)
+        groups = {g.name: list(g.stages) for g in runner.pipeline.groups.values()}
 
         # ---------------------------------------------------------- central
         self.stack = QStackedWidget()
@@ -74,6 +79,7 @@ class MainWindow(QMainWindow):
         dl.setSpacing(0)
         self.timing_bar = TimingBar()
         self.timing_bar.overruns_clicked.connect(self.show_overrun_diagnostics)
+        self.timing_bar.mode_changed.connect(self._timing_mode_changed)
         dl.addWidget(self.timing_bar)
         self.stage_view = StageView(ids, numbers)
         self.stage_view.tile_clicked.connect(self._tile_clicked)
@@ -90,14 +96,14 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(self.stack)
 
         # ------------------------------------------------------------ docks
-        self.sidebar = StageSidebar(ids, numbers)
+        self.sidebar = StageSidebar(ids, numbers, groups)
         self.sidebar.selection_changed.connect(self.stage_view.set_stages)
         self.sidebar.selection_changed.connect(lambda _: self._force_refresh())
         self.overlay_panel = OverlayPanel()
         self.overlay_panel.changed.connect(self._force_refresh)
-        self.config_panel = ConfigPanel(self.store, numbers)
+        self.config_panel = ConfigPanel(self.store, numbers, groups)
         self.config_panel.status_changed.connect(self._update_title)
-        self.stats_panel = StatsPanel(self.recorder, numbers)
+        self.stats_panel = StatsPanel(self.recorder, numbers, groups)
         self.docks = [
             self._dock("Stages", self.sidebar, Qt.LeftDockWidgetArea),
             self._dock("Overlays & labels", self.overlay_panel, Qt.LeftDockWidgetArea),
@@ -163,7 +169,7 @@ class MainWindow(QMainWindow):
         run = mb.addMenu("&Run")
         self.pause_action = self._action("Pause", "Space", self.toggle_pause, run, True, True)
         self._action("Step one frame", "Right", self.step, run, True)
-        self._action("Reset blocks", "Ctrl+R", self.runner.request_reset, run, True)
+        self._action("Reset blocks (and app)", "Ctrl+R", self.reset_all, run, True)
 
         view = mb.addMenu("&View")
         self._action("Toggle prod / debug", "F1", self.toggle_mode, view)
@@ -176,7 +182,7 @@ class MainWindow(QMainWindow):
         tb.setObjectName("toolbar_run")
         tb.addAction(self.pause_action)
         for a in self._debug_actions:
-            if a.text() in ("Step one frame", "Reset blocks"):
+            if a.text() in ("Step one frame", "Reset blocks (and app)"):
                 tb.addAction(a)
         self.toolbar = tb
 
@@ -189,12 +195,16 @@ class MainWindow(QMainWindow):
         self.status_overruns.setToolTip("Click for overrun diagnostics: which blocks are slow "
                                         "in the frames that overran")
         self.status_overruns.clicked.connect(self.show_overrun_diagnostics)
-        for w in (self.status_state, self.status_frame, self.status_perf, self.status_overruns):
+        self.status_app = QLabel()
+        self.status_app.setVisible(self.app_runner is not None)
+        for w in (self.status_app, self.status_state, self.status_frame, self.status_perf,
+                  self.status_overruns):
             sb.addPermanentWidget(w)
 
     def show_overrun_diagnostics(self):
         if self._overrun_dialog is None:
             self._overrun_dialog = OverrunDialog(self.runner, self)
+            self._overrun_dialog.set_by_group(self.timing_bar.by_group)
         self._overrun_dialog.show()
         self._overrun_dialog.raise_()
         self._overrun_dialog.activateWindow()
@@ -220,6 +230,7 @@ class MainWindow(QMainWindow):
         if prod:
             self.prod_view.setFocus()
         self._last_frame = -1
+        self._last_app_tick = -1
         self._update_title()
 
     def toggle_mode(self):
@@ -239,8 +250,17 @@ class MainWindow(QMainWindow):
         self.runner.step()
 
     # ----------------------------------------------------------------- events
+    def reset_all(self):
+        self.runner.request_reset()
+        if self.app_runner is not None:
+            self.app_runner.request_reset()
+
+    def _post_event(self, event: dict):
+        """Keyboard / mouse input goes to the app if there is one, else to the pipeline."""
+        (self.app_runner or self.runner).post_event(event)
+
     def _post_key(self, e, down: bool):
-        self.runner.post_event({"type": "key", "down": down, "key": int(e.key()),
+        self._post_event({"type": "key", "down": down, "key": int(e.key()),
                                 "text": e.text(), "repeat": e.isAutoRepeat()})
 
     def keyPressEvent(self, e):
@@ -255,10 +275,12 @@ class MainWindow(QMainWindow):
         super().keyReleaseEvent(e)
 
     def _prod_clicked(self, x, y, button):
-        disp = self.runner.pipeline.display
-        self.runner.post_event({"type": "mouse", "x": x, "y": y, "button": button,
-                                "stage": disp[0] if disp else None,
-                                "port": disp[1] if disp else None})
+        # x, y are in the shown image's pixels: the app's frame if it has one
+        a = self.app_runner.latest() if self.app_runner else None
+        disp = (APP, "image") if a is not None and a.image is not None else self.runner.pipeline.display
+        self._post_event({"type": "mouse", "x": x, "y": y, "button": button,
+                          "stage": disp[0] if disp else None,
+                          "port": disp[1] if disp else None})
 
     def _toggle_stage(self, stage: str):
         """Dataflow double-click: show/hide all outputs of ``stage`` in the Stages tab."""
@@ -271,14 +293,18 @@ class MainWindow(QMainWindow):
             self.sidebar.set_selected(sel + mine)
             self.tabs.setCurrentWidget(self.stage_view)
 
+    def _timing_mode_changed(self, by_group: bool):
+        if self._overrun_dialog is not None:
+            self._overrun_dialog.set_by_group(by_group)
+
     def _force_refresh(self):
         """Redraw views on the next timer tick even if no new frame arrived (paused)."""
         self._last_frame = -1
         self._forced = True
 
     def _tile_clicked(self, stage, port, x, y, button):
-        self.runner.post_event({"type": "mouse", "x": x, "y": y, "button": button,
-                                "stage": stage, "port": port})
+        self._post_event({"type": "mouse", "x": x, "y": y, "button": button,
+                          "stage": stage, "port": port})
 
     # --------------------------------------------------------------- refresh
     def _on_timer(self):
@@ -293,26 +319,36 @@ class MainWindow(QMainWindow):
             return
         new = snap.frame_id != self._last_frame
         self._last_frame = snap.frame_id
+        app_snap = self.app_runner.latest() if self.app_runner else None
+        app_new = app_snap is not None and app_snap.tick != self._last_app_tick
+        if app_new:
+            self._last_app_tick = app_snap.tick
         if self.mode == "prod":
-            if new:
-                self.prod_view.set_image(snap.display_image())
+            if app_snap is not None and app_snap.image is not None:
+                if app_new:
+                    self.prod_view.set_image(app_snap.image)
+            elif new:
+                self.prod_view.set_image(snap.display_image())   # no app (or no app image yet)
             return
         if new:
             self.overlay_panel.update_from(snap)
+        if new or app_new:
             if self.tabs.currentWidget() is self.stage_view:
                 self.stage_view.update_from(snap, self.overlay_panel.active(),
                                             self.overlay_panel.target(),
-                                            self.overlay_panel.active_labels())
+                                            self.overlay_panel.active_labels(), app_snap)
         forced, self._forced = self._forced, False
         if self.tabs.currentWidget() is self.dataflow and (forced or self._tick % 15 == 0):
             self.dataflow.update_from(snap)
         if self._tick % 3 == 0:
-            self.timing_bar.set_timing(snap.timing, snap.order, snap.errors)
+            self.timing_bar.set_timing(snap.timing, snap.order, snap.errors,
+                                       snap.numbers, snap.groups)
             self._update_status(snap)
+            self._update_app_status(app_snap)
         if self._tick % 15 == 0:
             self._update_title()
         if self._tick % 6 == 0:
-            self.sidebar.update_from(snap)
+            self.sidebar.update_from(snap, app_snap)
         if self._tick % 2 == 0:
             self.stats_panel.update_plots(snap.t)
         if self._tick % 15 == 0:
@@ -337,10 +373,35 @@ class MainWindow(QMainWindow):
                 self.status_state.setText("● running")
                 self.status_state.setStyleSheet(f"color: {theme.GOOD};")
 
+    def _update_app_status(self, a):
+        if self.app_runner is None:
+            return
+        name = self.app_runner.app.name
+        if self.app_runner.fatal_error:
+            text, color = f"app {name}: stopped (see console) ·", theme.CRITICAL
+        elif a is None:
+            text, color = f"app {name}: starting… ·", theme.TEXT_2
+        else:
+            up = (a.timing or {}).get("update") or {}
+            text = (f"app {name} · {(a.timing or {}).get('fps', 0):.1f} fps · "
+                    f"{up.get('avg', 0):.1f} ms · latency {a.latency_ms:.0f} ms")
+            color = theme.TEXT_2
+            if a.error:
+                text += " · ⚠ error"
+                color = theme.CRITICAL
+            elif a.waiting_for:
+                text += " · waiting for " + ", ".join(a.waiting_for)
+            text += " ·"
+        self.status_app.setText(text)
+        self.status_app.setStyleSheet(f"color: {color};")
+        self.status_app.setToolTip(a.error if a is not None and a.error else
+                                   (self.app_runner.fatal_error or ""))
+
     def _update_title(self):
         dirty = " *" if self.store.is_dirty() else ""
         preset = f" · preset {self.preset_path.stem}" if self.preset_path else ""
-        self.setWindowTitle(f"DIP · {self.pipeline_name} · {self.mode}{preset}{dirty}")
+        app = f" · app {self.app_runner.app.name}" if self.app_runner else ""
+        self.setWindowTitle(f"DIP · {self.pipeline_name}{app} · {self.mode}{preset}{dirty}")
 
     # ---------------------------------------------------------------- presets
     def current_preset(self) -> Preset:
@@ -355,6 +416,8 @@ class MainWindow(QMainWindow):
             central_tab="dataflow" if self.tabs.currentWidget() is self.dataflow else "stages",
             recorded=self.recorder.selected(),
             group_plots=self.stats_panel.group_box.isChecked(),
+            collapsed_groups=self.sidebar.collapsed_groups(),
+            timing_by_group=self.timing_bar.by_group,
             window_state=bytes(state.toBase64()).decode() if state is not None else None,
         )
 
@@ -369,6 +432,8 @@ class MainWindow(QMainWindow):
         self.tabs.setCurrentWidget(self.dataflow if preset.central_tab == "dataflow"
                                    else self.stage_view)
         self.stats_panel.group_box.setChecked(preset.group_plots)
+        self.sidebar.set_collapsed_groups(preset.collapsed_groups)
+        self.timing_bar.set_by_group(preset.timing_by_group)
         self.stats_panel.set_recorded(preset.recorded)
         if preset.window_state:
             state = QByteArray.fromBase64(preset.window_state.encode())

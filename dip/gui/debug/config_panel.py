@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (QCheckBox, QColorDialog, QComboBox, QDoubleSpinBo
 
 from dip.config.store import ConfigStore
 from dip.core import params as P
+from dip.core.pipeline import number_key
 
 from .. import theme
 
@@ -232,13 +233,54 @@ class Section(QWidget):
         self.toggle.setArrowType(Qt.DownArrow if on else Qt.RightArrow)
 
 
+class GroupSection(QWidget):
+    """Collapsible group header (``[1] preprocessing``) holding its stages' sections."""
+
+    def __init__(self, title: str, color: str, parent=None):
+        super().__init__(parent)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 4, 0, 4)
+        lay.setSpacing(0)
+        head = QHBoxLayout()
+        swatch = QFrame()
+        swatch.setFixedSize(4, 18)
+        swatch.setStyleSheet(f"background: {color}; border-radius: 2px;")
+        head.addWidget(swatch)
+        self.toggle = QToolButton()
+        self.toggle.setText(title)
+        self.toggle.setCheckable(True)
+        self.toggle.setChecked(True)
+        self.toggle.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        self.toggle.setArrowType(Qt.DownArrow)
+        self.toggle.setStyleSheet("QToolButton { border: none; font-weight: bold; font-size: 11pt; }")
+        self.toggle.toggled.connect(self._on_toggle)
+        head.addWidget(self.toggle)
+        head.addStretch(1)
+        self.reset_btn = QToolButton()
+        self.reset_btn.setText("reset group")
+        self.reset_btn.setToolTip("Reset every stage in this group to its defaults")
+        head.addWidget(self.reset_btn)
+        lay.addLayout(head)
+        self.body = QWidget()
+        self.inner = QVBoxLayout(self.body)
+        self.inner.setContentsMargins(10, 0, 0, 0)
+        self.inner.setSpacing(0)
+        lay.addWidget(self.body)
+
+    def _on_toggle(self, on):
+        self.body.setVisible(on)
+        self.toggle.setArrowType(Qt.DownArrow if on else Qt.RightArrow)
+
+
 class ConfigPanel(QWidget):
     status_changed = Signal()     # dirty state / path changed
 
-    def __init__(self, store: ConfigStore, numbers: dict[str, int] | None = None, parent=None):
+    def __init__(self, store: ConfigStore, numbers: dict[str, str] | None = None,
+                 groups: dict[str, list[str]] | None = None, parent=None):
         super().__init__(parent)
         self.store = store
         numbers = numbers or {}
+        groups = groups or {}
         lay = QVBoxLayout(self)
         lay.setContentsMargins(4, 4, 4, 4)
 
@@ -268,10 +310,23 @@ class ConfigPanel(QWidget):
         lay.addWidget(scroll, 1)
 
         self._editors: dict[tuple[str, str], Editor] = {}
-        # "pipeline" first (unnumbered), then stages in run order
+        # "pipeline" first (unnumbered), then stages in run order (under their groups)
         sections = sorted(store.sections().items(),
-                          key=lambda kv: -1 if kv[0] == "pipeline" else numbers.get(kv[0], 10**6))
+                          key=lambda kv: (0,) if kv[0] == "pipeline" else (1, *number_key(numbers.get(kv[0]))))
+        group_of = {s: g for g, stages in groups.items() for s in stages}
+        group_boxes: dict[str, GroupSection] = {}
         for section, ps in sections:
+            g = group_of.get(section)
+            target = self._inner
+            if g is not None:
+                box = group_boxes.get(g)
+                if box is None:
+                    gi = list(groups).index(g) + 1
+                    box = group_boxes[g] = GroupSection(f"[{gi}] {g}", theme.series_color(gi - 1))
+                    box.reset_btn.clicked.connect(
+                        lambda _=False, stages=list(groups[g]): self._reset_stages(stages))
+                    self._inner.addWidget(box)
+                target = box.inner
             n = numbers.get(section)
             sec = Section(f"[{n}] {section}" if n is not None else section)
             sec.reset_btn.clicked.connect(lambda _=False, s=section: self._reset_section(s))
@@ -291,7 +346,7 @@ class ConfigPanel(QWidget):
                 sec.grid.addWidget(ed, row, 1)
                 sec.grid.addWidget(rb, row, 2)
                 self._editors[(section, name)] = ed
-            self._inner.addWidget(sec)
+            target.addWidget(sec)
         self._inner.addStretch(1)
         store.add_listener(self.refresh)
         self._update_status()
@@ -314,6 +369,11 @@ class ConfigPanel(QWidget):
 
     def _reset_section(self, section):
         self.store.reset_defaults(section)
+
+    def _reset_stages(self, stages):
+        for s in stages:
+            if s in self.store.sections():
+                self.store.reset_defaults(s)
 
     def refresh(self):
         """Pull every value from the store (after load/revert/reset)."""

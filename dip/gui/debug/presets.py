@@ -18,6 +18,8 @@ class Preset:
     central_tab: str = "stages"          # "stages" | "dataflow"
     recorded: list[str] = field(default_factory=list)
     group_plots: bool = True
+    collapsed_groups: list[str] = field(default_factory=list)   # sidebar groups folded
+    timing_by_group: bool = False        # timing bar: one segment per group
     window_state: str | None = None     # base64 QMainWindow.saveState()
 
     def to_dict(self) -> dict:

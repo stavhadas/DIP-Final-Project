@@ -94,16 +94,80 @@ def build(source=None):
   - every reference points to an existing stage and output
   - there are no cycles
   - it computes the **run order** (Kahn's algorithm, keeping insertion order
-    where possible) and the stage **numbers**
+    where possible; group by group when there are [groups](#groups)) and the
+    stage **numbers**
 - Any number of sources is fine, e.g. two cameras: `CameraSource(index=0)` and
   `CameraSource(index=1)` as two stages.
 
 ### Numbering
 
-`pipeline.numbers = {stage: 1-based position in run order}`, also copied into
-each snapshot. `pipeline.label("blur")` returns `"[3] blur"`. The GUI uses
-these labels everywhere: the sidebar, tiles, timing bar, config sections,
-overlay/label tree, statistics, the dataflow view and the headless table.
+`pipeline.numbers = {stage: number}` (strings), also copied into each snapshot.
+Without groups the number is the 1-based run position: `pipeline.label("blur")`
+returns `"[3] blur"`. With groups it is `group.position`, e.g. `"[1.3] blur"`
+(see below). The GUI uses these labels everywhere: the sidebar, tiles, timing
+bar, config sections, overlay/label tree, statistics, the dataflow view and
+the headless table. To sort by number, use `dip.core.pipeline.number_key`
+(`"2"` < `"10"`, `"1.3"` < `"2.1"`).
+
+### Groups
+
+Real pipelines have phases (e.g. *preprocessing* → *finger_export* →
+*act_on_position*). Declare them with `p.group(name, description="")`:
+
+```python
+from dip.groups import preprocessing
+
+@register_pipeline("finger")
+def build(source=None):
+    p = Pipeline("finger", frequency_hz=30)
+    refs = preprocessing(p, source)                  # group [1]: cam, gray, blur
+    with p.group("finger_export", "skin mask -> fingertip"):
+        p.add("skin", ColorMask(), image=refs["color"])
+        p.add("tip", FingerTip(), mask="skin.image")
+    with p.group("act_on_position"):
+        p.add("game", Game(), image=refs["color"], tip="tip.image")
+    return p
+```
+
+Rules (checked by `validate()`):
+- every `p.add` inside `with p.group(...)` belongs to that group. If a pipeline
+  uses groups, **every** stage must be in one;
+- groups run in the order they are first declared; inside a group the usual
+  topological order applies. A stage may use outputs of its **own or earlier
+  groups only** (a reference to a later group is an error);
+- re-entering `with p.group("x")` appends to group `x`; groups cannot be nested;
+- group names follow the stage-name rules and must differ from every stage name
+  (both own channel prefixes, e.g. `preprocessing.time_ms`).
+
+What groups give you:
+- **Numbering** `[g.n]`: `[1] preprocessing`, `[1.2] gray`, `[2.1] skin`. Adding
+  a stage to one group doesn't renumber the others.
+- `pipeline.groups` (`{name: Group(name, index, description, stages)}`, in
+  order), `pipeline.group_of` (`{stage: group}`) and `pipeline.group_label(g)`.
+  Snapshots carry `groups`, `group_index`, `group_ms` (this frame's time per
+  group), `group_label(g)` and `group_of(stage)`.
+- A `<group>.time_ms` measurement (sum of its blocks) and per-group timing
+  stats, overrun analysis and GUI views (see [gui.md](gui.md)).
+- Group colors: each group takes one series color, and its stages share it.
+
+**Reusable groups** are plain functions that add a group and return the refs
+later groups need. `dip/groups.py` holds them (it is not in `pipelines/`, so it
+isn't treated as a pipeline). `prefix` lets one group appear twice, e.g. once
+per camera:
+
+```python
+def preprocessing(p, source=None, *, blur_ksize=7, blur_sigma=2.0, prefix=""):
+    with p.group(f"{prefix}preprocessing", "camera, grayscale, denoise"):
+        p.add(f"{prefix}cam", make_source(source))
+        ...
+    return {"color": f"{prefix}cam.image", "gray": f"{prefix}blur.image"}
+
+left = preprocessing(p, "0", prefix="l_")     # [1] l_preprocessing
+right = preprocessing(p, "1", prefix="r_")    # [2] r_preprocessing
+```
+
+Configs stay keyed by stage name, so moving stages between groups doesn't
+invalidate saved configs.
 
 ### Error isolation
 

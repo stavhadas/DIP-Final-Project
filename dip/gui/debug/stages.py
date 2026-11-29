@@ -5,9 +5,9 @@ import math
 
 import cv2
 import numpy as np
-from PySide6.QtCore import QSize, Qt, Signal
+from PySide6.QtCore import QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QBrush, QColor, QIcon, QPixmap
-from PySide6.QtWidgets import QGridLayout, QListWidget, QListWidgetItem, QWidget
+from PySide6.QtWidgets import QGridLayout, QTreeWidget, QTreeWidgetItem, QWidget
 
 from dip.core.snapshot import FrameSnapshot
 
@@ -26,8 +26,25 @@ def stage_ids(pipeline) -> list[tuple[str, str, str]]:
     return out
 
 
-def label_for(stage: str, port: str, numbers: dict[str, int] | None = None) -> str:
-    """``[3] blur`` (port ``image``) or ``[3] mask.hsv``."""
+APP = "app"            # pseudo-stage of the active app's output (id "app.image")
+
+
+def view_state(snap: FrameSnapshot, app_snap, stage: str, port: str):
+    """(image, ms, error, note) for a stage output, or for the app (``stage == "app"``)."""
+    if stage == APP:
+        if app_snap is None:
+            return None, None, "", "app not started"
+        note = f"latency {app_snap.latency_ms:.0f} ms"
+        if app_snap.waiting_for:
+            note = "waiting for " + ", ".join(app_snap.waiting_for)
+        return app_snap.image, app_snap.ms, app_snap.error, note
+    return snap.get(stage, port), snap.block_ms.get(stage), stage_status(snap, stage), ""
+
+
+def label_for(stage: str, port: str, numbers: dict[str, str] | None = None) -> str:
+    """``[3] blur`` (port ``image``), ``[3] mask.hsv``, or ``[1.3] blur`` when grouped."""
+    if stage == APP:
+        return "▶ app"
     name = stage if port == "image" else f"{stage}.{port}"
     n = (numbers or {}).get(stage)
     return f"[{n}] {name}" if n is not None else name
@@ -65,66 +82,122 @@ def stage_status(snap: FrameSnapshot, stage: str) -> str:
     return ""
 
 
-class StageSidebar(QListWidget):
-    """Checkable thumbnail list. Checked stages are shown in the main view."""
+def _swatch(color: str, size: int = 12) -> QIcon:
+    pm = QPixmap(size, size)
+    pm.fill(QColor(color))
+    return QIcon(pm)
+
+
+class StageSidebar(QTreeWidget):
+    """Checkable thumbnail list. Checked stages are shown in the main view.
+
+    In a grouped pipeline, stages sit under collapsible group headers; a
+    header's checkbox shows or hides all of its stages.
+    """
 
     selection_changed = Signal(list)
 
-    def __init__(self, ids: list[tuple[str, str, str]], numbers: dict[str, int], parent=None):
+    def __init__(self, ids: list[tuple[str, str, str]], numbers: dict[str, str],
+                 groups: dict[str, list[str]] | None = None, parent=None):
         super().__init__(parent)
+        self.setHeaderHidden(True)
         self.setIconSize(THUMB)
-        self.setSpacing(2)
-        self.setUniformItemSizes(True)
-        self._items: dict[str, QListWidgetItem] = {}
+        self.setIndentation(12 if groups else 0)
+        self.setRootIsDecorated(bool(groups))
+        self._items: dict[str, QTreeWidgetItem] = {}
+        self._group_items: dict[str, QTreeWidgetItem] = {}
+        self._groups = dict(groups or {})
         self._ids = ids
         self._numbers = numbers
         self._muted = False
+        self._emit_pending = False
+        group_of = {s: g for g, stages in self._groups.items() for s in stages}
+        for gi, g in enumerate(self._groups, start=1):
+            gt = QTreeWidgetItem([f"[{gi}] {g}"])
+            gt.setFlags(Qt.ItemIsEnabled | Qt.ItemIsUserCheckable | Qt.ItemIsAutoTristate)
+            gt.setCheckState(0, Qt.Unchecked)
+            gt.setIcon(0, _swatch(theme.series_color(gi - 1)))
+            f = gt.font(0)
+            f.setBold(True)
+            gt.setFont(0, f)
+            gt.setData(0, Qt.UserRole + 1, g)
+            self.addTopLevelItem(gt)
+            gt.setExpanded(True)
+            self._group_items[g] = gt
         for sid, stage, port in ids:
-            it = QListWidgetItem(label_for(stage, port, numbers))
-            it.setData(Qt.UserRole, sid)
+            it = QTreeWidgetItem([label_for(stage, port, numbers)])
+            it.setData(0, Qt.UserRole, sid)
             it.setFlags(Qt.ItemIsEnabled | Qt.ItemIsUserCheckable | Qt.ItemIsSelectable)
-            it.setCheckState(Qt.Unchecked)
+            it.setCheckState(0, Qt.Unchecked)
             blank = QPixmap(THUMB)
             blank.fill(QColor(theme.PAGE))
-            it.setIcon(QIcon(blank))
-            self.addItem(it)
+            it.setIcon(0, QIcon(blank))
+            parent_item = self._group_items.get(group_of.get(stage))
+            if parent_item is not None:
+                parent_item.addChild(it)
+            else:
+                self.addTopLevelItem(it)
             self._items[sid] = it
         self.itemChanged.connect(self._on_changed)
         self.itemClicked.connect(self._on_clicked)
 
-    def _on_clicked(self, item: QListWidgetItem):
-        # clicking anywhere on the row toggles it (the checkbox toggles itself)
-        if self._last_check_state == item.checkState():
-            item.setCheckState(Qt.Unchecked if item.checkState() == Qt.Checked else Qt.Checked)
+    def _on_clicked(self, item: QTreeWidgetItem, _col=0):
+        # clicking anywhere on a stage row toggles it (the checkbox toggles itself)
+        if item.data(0, Qt.UserRole) is None:
+            return                                  # group header: arrow / checkbox only
+        if self._last_check_state == item.checkState(0):
+            item.setCheckState(0, Qt.Unchecked if item.checkState(0) == Qt.Checked else Qt.Checked)
 
     def mousePressEvent(self, e):
         item = self.itemAt(e.position().toPoint())
-        self._last_check_state = item.checkState() if item else None
+        self._last_check_state = item.checkState(0) if item else None
         super().mousePressEvent(e)
 
     _last_check_state = None
 
-    def _on_changed(self, _item):
-        if not self._muted:
-            self.selection_changed.emit(self.selected())
+    def _on_changed(self, _item, _col=0):
+        # a group checkbox changes several children at once: emit once, after them all
+        if self._muted or self._emit_pending:
+            return
+        self._emit_pending = True
+        QTimer.singleShot(0, self._emit_selection)
+
+    def _emit_selection(self):
+        self._emit_pending = False
+        self.selection_changed.emit(self.selected())
 
     def selected(self) -> list[str]:
-        return [sid for sid, _, _ in self._ids if self._items[sid].checkState() == Qt.Checked]
+        return [sid for sid, _, _ in self._ids if self._items[sid].checkState(0) == Qt.Checked]
 
     def set_selected(self, ids: list[str]) -> list[str]:
         """Returns ids that do not exist (for preset warnings)."""
         self._muted = True
         for sid, it in self._items.items():
-            it.setCheckState(Qt.Checked if sid in ids else Qt.Unchecked)
+            it.setCheckState(0, Qt.Checked if sid in ids else Qt.Unchecked)
         self._muted = False
         self.selection_changed.emit(self.selected())
         return [i for i in ids if i not in self._items]
 
-    def update_from(self, snap: FrameSnapshot):
+    def collapsed_groups(self) -> list[str]:
+        return [g for g, it in self._group_items.items() if not it.isExpanded()]
+
+    def set_collapsed_groups(self, groups: list[str]) -> None:
+        for g, it in self._group_items.items():
+            it.setExpanded(g not in groups)
+
+    def update_from(self, snap: FrameSnapshot, app_snap=None):
         self._muted = True
+        for g, gt in self._group_items.items():
+            ms = snap.group_ms.get(g)
+            bad = [s for s in self._groups[g] if stage_status(snap, s)]
+            text = snap.group_label(g) + (f"  ·  {ms:.2f} ms" if ms is not None else "")
+            if bad:
+                text += "  ⚠"
+            gt.setText(0, text)
+            gt.setForeground(0, QBrush(QColor(theme.CRITICAL if bad else theme.TEXT)))
         for sid, stage, port in self._ids:
             it = self._items[sid]
-            arr = snap.get(stage, port)
+            arr, ms, status, note = view_state(snap, app_snap, stage, port)
             if is_image(arr):
                 h, w = arr.shape[:2]
                 s = min(THUMB.width() / w, THUMB.height() / h)
@@ -132,15 +205,15 @@ class StageSidebar(QListWidget):
                                    interpolation=cv2.INTER_AREA)
                 q = to_qimage(small)
                 if q is not None:
-                    it.setIcon(QIcon(QPixmap.fromImage(q)))
-            ms = snap.block_ms.get(stage)
-            status = stage_status(snap, stage)
+                    it.setIcon(0, QIcon(QPixmap.fromImage(q)))
             text = label_for(stage, port, self._numbers) + (f"\n{ms:.2f} ms" if ms is not None else "")
             if status:
-                text += "\n⚠ error" if stage in snap.errors else "\n⤫ skipped"
-            it.setText(text)
-            it.setForeground(QBrush(QColor(theme.CRITICAL if status else theme.TEXT)))
-            it.setToolTip(status or "")
+                text += "\n⤫ skipped" if stage in snap.skipped else "\n⚠ error"
+            elif note and stage == APP and app_snap is not None and app_snap.waiting_for:
+                text += "\n… waiting"
+            it.setText(0, text)
+            it.setForeground(0, QBrush(QColor(theme.CRITICAL if status else theme.TEXT)))
+            it.setToolTip(0, status or note or "")
         self._muted = False
 
 
@@ -149,7 +222,7 @@ class StageView(QWidget):
 
     tile_clicked = Signal(str, str, float, float, int)   # stage, port, x, y, button
 
-    def __init__(self, ids: list[tuple[str, str, str]], numbers: dict[str, int], parent=None):
+    def __init__(self, ids: list[tuple[str, str, str]], numbers: dict[str, str], parent=None):
         super().__init__(parent)
         self._numbers = numbers
         self._meta = {sid: (stage, port) for sid, stage, port in ids}
@@ -208,18 +281,20 @@ class StageView(QWidget):
         self.set_focused(None if self.focused == sid else sid)
 
     def update_from(self, snap: FrameSnapshot, overlays: list[tuple[str, str, tuple]],
-                    target: str, labels=()) -> None:
+                    target: str, labels=(), app_snap=None) -> None:
         """``overlays`` = [(stage, measurement, bgr)], ``labels`` = [(stage, measurement,
-        QColor)]; target 'all' or 'own' (own stage + the display stage)."""
+        QColor)]; target 'all' or 'own' (own stage + the display stage). ``app_snap``:
+        the app's latest output, for the ``app.image`` tile."""
         shown = [self.focused] if self.focused else self._selected
         display_stage = snap.display[0] if snap.display else None
         shown_stages = {self._meta[s][0] for s in shown}
         for k, sid in enumerate(shown):
             stage, port = self._meta[sid]
             tile = self._tiles[sid]
-            arr = snap.get(stage, port)
+            arr, ms, status, note = view_state(snap, app_snap, stage, port)
             drawn = arr
-            ovs = [o for o in overlays if target == "all" or o[0] == stage or stage == display_stage]
+            ovs = [o for o in overlays if stage != APP and
+                   (target == "all" or o[0] == stage or stage == display_stage)]
             if ovs and is_image(arr):
                 drawn = to_bgr(arr)
                 for ostage, mname, color in ovs:
@@ -229,9 +304,13 @@ class StageView(QWidget):
                             m.draw(drawn, color)
                         except Exception:
                             pass
-            ms = snap.block_ms.get(stage)
-            tile.title = label_for(stage, port, self._numbers) + (f" · {ms:.2f} ms" if ms is not None else "")
+            tile.title = (label_for(stage, port, self._numbers)
+                          + (f" · {ms:.2f} ms" if ms is not None else "")
+                          + (f" · {note}" if note else ""))
             tile.labels = label_lines(snap, labels, stage, target, shown_stages, k == 0)
-            tile.error = stage_status(snap, stage)
-            tile.placeholder = "no image output" if arr is not None else "no output"
+            tile.error = status
+            if stage == APP:
+                tile.placeholder = note or "the app returned no image"
+            else:
+                tile.placeholder = "no image output" if arr is not None else "no output"
             tile.set_image(drawn, raw=arr)

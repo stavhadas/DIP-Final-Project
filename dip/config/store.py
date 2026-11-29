@@ -6,6 +6,8 @@ Layout of the YAML file::
       frequency_hz: 30
     blur:                # one section per stage that has params
       sigma: 1.5
+    app:                 # the active app's params (if any)
+      trail: 30
 
 GUI edits go into a thread-safe *pending* dict; the runner calls
 ``apply_pending()`` at the start of each iteration, so a block never sees a
@@ -21,13 +23,17 @@ import yaml
 
 from dip.core.params import Param, ParamSet
 
+APP_SECTION = "app"      # config section of the active app's params
+
 
 class ConfigStore:
-    def __init__(self, pipeline):
+    def __init__(self, pipeline, app=None):
         self._sections: dict[str, ParamSet] = {"pipeline": pipeline.settings}
         for name, node in pipeline.nodes.items():
             if node.block.p.params():
                 self._sections[name] = node.block.p
+        if app is not None and app.p.params():
+            self._sections[APP_SECTION] = app.p      # applied by the app thread
         self._lock = threading.Lock()
         self._pending: dict[str, dict[str, Any]] = {}
         self._listeners: list[Callable[[], None]] = []
@@ -69,10 +75,17 @@ class ConfigStore:
             self._notify()
         return v
 
-    def apply_pending(self) -> bool:
-        """Swap pending values in (called by the runner between iterations)."""
+    def apply_pending(self, only: str | None = None, exclude: tuple[str, ...] = ()) -> bool:
+        """Swap pending values in (called between iterations).
+
+        The pipeline runner applies everything except the ``app`` section; the
+        app runner applies ``only="app"`` before each update. So neither sees a
+        value change in the middle of its own iteration.
+        """
         with self._lock:
-            pending, self._pending = self._pending, {}
+            keys = [k for k in self._pending
+                    if (only is None or k == only) and k not in exclude]
+            pending = {k: self._pending.pop(k) for k in keys}
             for section, changes in pending.items():
                 ps = self._sections[section]
                 ps._swap({**ps._values, **changes})

@@ -13,7 +13,7 @@ thumbnails at 5 Hz, the dataflow view at 2 Hz, and the channel list at 2 Hz.
 
 | | Prod | Debug |
 | --- | --- | --- |
-| Shows | the display stage only (`pipeline.set_display`) | timing bar, Stages / Dataflow tabs, docks |
+| Shows | the app's frame ([apps.md](apps.md)), or the display stage when there's no app | timing bar, Stages / Dataflow tabs, docks |
 | Menus, toolbar, status bar | hidden | shown |
 | Debug shortcuts (pause, step, config…) | disabled (keys go to the game) | enabled |
 
@@ -21,8 +21,9 @@ thumbnails at 5 Hz, the dataflow view at 2 Hz, and the channel list at 2 Hz.
 The dock layout is remembered when you switch.
 
 **Game input:** in both modes, key presses and releases, and clicks on an
-image (converted to that image's pixel coordinates), are queued with
-`runner.post_event` and arrive in the next frame's `ctx.events`. See
+image (converted to that image's pixel coordinates), are queued and arrive in
+`ctx.events`. With an app they go to the **app** (`App.update`), otherwise to
+the pipeline's blocks. See [apps.md](apps.md#in-the-gui) and
 [pipeline.md](pipeline.md#ctx-blockcontext).
 
 ## Debug mode layout
@@ -43,6 +44,22 @@ image (converted to that image's pixel coordinates), are queued with
 Docks can be moved, floated, closed and reopened (View menu). The layout is
 saved in presets.
 
+### Groups in the GUI
+For a pipeline with [groups](pipeline.md#groups), every view is grouped, and a
+group's stages share the group's color:
+
+| View | What changes |
+| --- | --- |
+| Stages sidebar | stages sit under collapsible `[1] preprocessing · 4.1 ms` headers; the header's checkbox shows/hides all its stages |
+| Config | collapsible group boxes (with *reset group*) around the stage sections |
+| Statistics / Overlays & labels | trees nest group → stage → channels; `<group>.time_ms` is on the group node |
+| Timing bar | segments colored by group with a labeled bracket per group; right-click or click a bracket for **one segment per group** |
+| Dataflow | a labeled box per group (with its avg time); groups are laid out left → right and wrap only between groups |
+| Overrun diagnostics | a *Per group* switch (follows the timing bar) analyses whole groups; the per-block verdict names the block's group |
+
+Which groups are collapsed in the sidebar, and the timing bar mode, are saved
+in presets (`collapsed_groups`, `timing_by_group`).
+
 ### Timing bar
 How one period is spent: blocks, overhead and free time, plus overruns. See
 [runner-and-timing.md](runner-and-timing.md#reading-the-timing-bar-debug-mode-top).
@@ -56,6 +73,8 @@ likely to cause them. See
 Every output of every stage, in run order: `[n] stage` (or `[n] stage.port`
 for extra outputs), a live thumbnail and the block time. A failed stage is
 red with "⚠ error" (hover for the traceback), a skipped one shows "⤫ skipped".
+With an app, the last row is **▶ app**: the app's frame, its update time and
+any error or "waiting for …".
 Click a row or its checkbox to show or hide it in the grid.
 
 ### Stages tab (the grid)
@@ -113,7 +132,7 @@ pipeline, the mode, the preset, and `*` when the config has unsaved changes.
 | F11 / Esc | fullscreen / leave fullscreen |
 | Space | pause / resume |
 | → | step one frame (pauses first) |
-| Ctrl+R | reset blocks (and timing stats, recorder) |
+| Ctrl+R | reset blocks and the app (and timing stats, recorder) |
 | Ctrl+O / Ctrl+S / Ctrl+Shift+S | load / save / save-as config |
 | Ctrl+P / Ctrl+Alt+P / Ctrl+Shift+P | load / save / save-as preset |
 | Ctrl+Q | quit |
@@ -133,6 +152,8 @@ overlay_target: own         # own | all
 central_tab: stages         # stages | dataflow
 recorded: [blob.centroid.x, blob.centroid.y, pipeline.fps]
 group_plots: true
+collapsed_groups: []        # sidebar groups that are folded
+timing_by_group: false      # timing bar: one segment per group
 window_state: null          # base64 dock layout (written by the GUI)
 ```
 

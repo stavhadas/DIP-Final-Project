@@ -138,9 +138,87 @@ def test_stage_numbering_follows_run_order():
     p.add("a", Const())
     p.add("c", AddOne(), image="b.image")
     p.validate()
-    assert p.numbers == {"a": 1, "b": 2, "c": 3}
+    assert p.numbers == {"a": "1", "b": "2", "c": "3"}
     assert p.label("b") == "[2] b"
-    assert p.number("c") == 3
+    assert p.number("c") == "3"
+
+
+# ------------------------------------------------------------------ groups
+def grouped():
+    p = Pipeline("g")
+    with p.group("act"):                   # declared first, so it runs first...
+        p.add("src", Const())
+    with p.group("pre"):
+        p.add("b", AddOne(), image="a.image")    # added before its dependency
+        p.add("a", AddOne(), image="src.image")
+    with p.group("post", "final step"):
+        p.add("c", AddOne(), image="b.image")
+    return p
+
+
+def test_groups_numbering_and_order():
+    p = grouped()
+    assert p.validate() == ["src", "a", "b", "c"]
+    assert p.numbers == {"src": "1.1", "a": "2.1", "b": "2.2", "c": "3.1"}
+    assert p.label("b") == "[2.2] b"
+    assert p.group_label("post") == "[3] post" and p.groups["post"].description == "final step"
+    assert p.groups["pre"].stages == ["a", "b"]
+    assert p.group_of == {"src": "act", "a": "pre", "b": "pre", "c": "post"}
+
+
+def test_group_reentry_appends():
+    p = grouped()
+    with p.group("pre"):
+        p.add("d", AddOne(), image="a.image")
+    p.validate()
+    assert p.groups["pre"].stages == ["a", "b", "d"] and p.number("d") == "2.3"
+    assert list(p.groups) == ["act", "pre", "post"]
+
+
+def test_group_errors():
+    p = grouped()
+    with p.group("pre"):
+        p.add("late", AddOne(), image="c.image")       # uses a later group's output
+    with pytest.raises(PipelineError, match="later group"):
+        p.validate()
+
+    p = grouped()
+    p.add("loose", AddOne(), image="c.image")
+    with pytest.raises(PipelineError, match="not in a group"):
+        p.validate()
+
+    p = grouped()
+    with pytest.raises(PipelineError, match="nested"):
+        with p.group("x"):
+            with p.group("y"):
+                pass
+    for bad in ("pipeline", "a", "1x"):                  # reserved, a stage name, not an identifier
+        with pytest.raises(PipelineError):
+            with grouped().group(bad):
+                pass
+    with pytest.raises(PipelineError, match="group name"):
+        p = grouped()
+        p.add("pre", Const())
+
+
+def test_reusable_group_builder_twice():
+    from dip.groups import preprocessing
+    p = Pipeline("two_cams")
+    left = preprocessing(p, "synthetic", prefix="l_")
+    right = preprocessing(p, "synthetic", prefix="r_")
+    with p.group("fuse"):
+        p.add("both", Merge(), a=left["gray"], b=right["gray"])
+    p.validate()
+    assert list(p.groups) == ["l_preprocessing", "r_preprocessing", "fuse"]
+    assert p.label("r_blur") == "[2.3] r_blur" and p.label("both") == "[3.1] both"
+
+
+def test_ungrouped_pipeline_keeps_flat_numbers():
+    p = Pipeline("t")
+    p.add("a", Const())
+    p.add("b", AddOne(), image="a.image")
+    p.validate()
+    assert p.groups == {} and p.numbers == {"a": "1", "b": "2"}
 
 
 def test_label_text_for_every_measurement():

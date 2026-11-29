@@ -49,6 +49,7 @@ any other measurement:
 | Id | Meaning |
 | --- | --- |
 | `<stage>.time_ms` | that block's `process` time this frame |
+| `<group>.time_ms` | sum of the group's block times this frame (grouped pipelines) |
 | `pipeline.loop_ms` | all blocks this frame |
 | `pipeline.fps` | measured iteration rate (rolling average) |
 | `pipeline.overhead_ms` | framework time last frame (config apply, snapshot, recorder) |

@@ -59,7 +59,8 @@ without locks.
 ## Timing statistics (`dip/core/timing.py`)
 
 `TimingStats` keeps a rolling window (`pipeline.timing_window` frames) per key
-and gives `avg`, `min`, `max`, `p95`, `last` and `n`. Keys: every block name, plus
+and gives `avg`, `min`, `max`, `p95`, `last` and `n`. Keys: every block name,
+every group name (sum of its blocks; group names never clash with stage names), plus
 
 | Key | Meaning |
 | --- | --- |
@@ -68,8 +69,9 @@ and gives `avg`, `min`, `max`, `p95`, `last` and `n`. Keys: every block name, pl
 | `__sleep__` | time slept waiting for the next tick |
 | `__interval__` | start-to-start time between iterations (→ fps) |
 
-`snapshot.timing` = `{period_ms, blocks: {stage: stats}, work, overhead, sleep,
-interval, fps, overruns, window}`. `period_ms` is `None` when free-running.
+`snapshot.timing` = `{period_ms, blocks: {stage: stats}, groups: {group: stats},
+work, overhead, sleep, interval, fps, overruns, window}`. `period_ms` is `None`
+when free-running; `groups` is `{}` for an ungrouped pipeline.
 
 ## Reading the timing bar (debug mode, top)
 
@@ -90,6 +92,10 @@ interval, fps, overruns, window}`. `period_ms` is `None` when free-running.
   there is no free segment.
 - A failed block's segment gets a red outline.
 - The line under the bar: `period · used (%) · free · fps · avg over N frames`.
+- **Grouped pipelines:** segments are colored by group and numbered `[g.n]`, and
+  a bracket above the bar spans each group with `[1] preprocessing  x.x ms`.
+  Right-click → *Show per group* (or click a bracket) to draw one segment per
+  group; click a group segment to go back. The mode is saved in presets.
 
 ## Overruns and overrun diagnostics
 
@@ -129,6 +135,12 @@ The report also has totals (count, % of frames, late avg/max, frames since
 the last one), the last 20 overruns, and two `TimingBar`-compatible timing
 dicts (overrun frames only, and normal frames).
 
+For a grouped pipeline the report also has `group_rows` and `group_verdict`:
+the same analysis with each group's time (the sum of its blocks) in place of
+single blocks. Block rows carry their `group`, the block verdict its
+`group_label`, and each recent overrun its `group_suspect`. The timing dicts
+include `groups`.
+
 `runner.clear_overruns()` resets the counter and the log (Ctrl+R does too).
 `runner.overrun_log.export_csv(path, order)` writes one row per overrun frame
 with every block's time.
@@ -142,6 +154,8 @@ timing bar to open the *Overrun diagnostics* window (it refreshes live at 2 Hz):
   part stands out past the red period marker), and over the on-time frames
   for comparison;
 - the suspects table and the recent-overruns table;
+- *Per group* (grouped pipelines; follows the main timing bar's mode): bars,
+  table and verdict analyse whole groups;
 - *Freeze*, *Clear*, *Export CSV…*.
 
 Note: a camera source's time includes **waiting for the sensor's next frame**

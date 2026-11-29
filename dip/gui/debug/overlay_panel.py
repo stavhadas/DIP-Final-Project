@@ -12,6 +12,7 @@ from PySide6.QtGui import QColor, QIcon, QPixmap
 from PySide6.QtWidgets import (QComboBox, QHBoxLayout, QHeaderView, QLabel, QTreeWidget,
                                QTreeWidgetItem, QVBoxLayout, QWidget)
 
+from dip.core.pipeline import number_key
 from dip.core.snapshot import FrameSnapshot
 
 from .. import theme
@@ -63,7 +64,7 @@ class OverlayPanel(QWidget):
     # ------------------------------------------------------------------ data
     def update_from(self, snap: FrameSnapshot) -> None:
         new = []
-        for stage in [*snap.order, PIPELINE]:
+        for stage in [*snap.order, *snap.groups, PIPELINE]:
             for name, m in snap.measurements.get(stage, {}).items():
                 mid = f"{stage}.{name}"
                 if mid not in self._items:
@@ -72,13 +73,7 @@ class OverlayPanel(QWidget):
             return
         self._muted = True
         for stage, name, mid, m in new:
-            parent = self._stage_items.get(stage)
-            if parent is None:
-                parent = QTreeWidgetItem([snap.label(stage) if stage != PIPELINE else "pipeline (loop)"])
-                parent.setFlags(Qt.ItemIsEnabled)
-                parent.setData(0, Qt.UserRole + 1, snap.numbers.get(stage, 10**6))
-                self._insert_stage(parent)
-                self._stage_items[stage] = parent
+            parent = self._node(snap, stage)
             it = QTreeWidgetItem([f"{name}  ({type(m).__name__})"])
             it.setData(0, Qt.UserRole, mid)
             it.setFlags(Qt.ItemIsEnabled | Qt.ItemIsUserCheckable)
@@ -86,7 +81,10 @@ class OverlayPanel(QWidget):
                 self._overlayable.add(mid)
                 it.setCheckState(COL_DRAW, Qt.Checked if mid in self._draw else Qt.Unchecked)
             it.setCheckState(COL_LABEL, Qt.Checked if mid in self._labels else Qt.Unchecked)
-            parent.addChild(it)
+            # measurements first, then (in a group node) its stages
+            pos = next((i for i in range(parent.childCount())
+                        if parent.child(i).data(0, Qt.UserRole) is None), parent.childCount())
+            parent.insertChild(pos, it)
             parent.setExpanded(stage != PIPELINE)
             self._items[mid] = it
             self._update_swatch(mid)
@@ -107,14 +105,40 @@ class OverlayPanel(QWidget):
         pm.fill(self._color(mid) if mid in self._index else QColor(0, 0, 0, 0))
         it.setIcon(COL_NAME, QIcon(pm))
 
-    def _insert_stage(self, item: QTreeWidgetItem):
-        """Keep stage nodes in run-number order."""
-        n = item.data(0, Qt.UserRole + 1)
-        for i in range(self.tree.topLevelItemCount()):
-            if self.tree.topLevelItem(i).data(0, Qt.UserRole + 1) > n:
-                self.tree.insertTopLevelItem(i, item)
-                return
-        self.tree.addTopLevelItem(item)
+    def _node(self, snap: FrameSnapshot, stage: str) -> QTreeWidgetItem:
+        """Tree node of a stage / group / the loop, created in run order on first use.
+        In a grouped pipeline, stage nodes sit inside their group's node."""
+        node = self._stage_items.get(stage)
+        if node is not None:
+            return node
+        if stage == PIPELINE:
+            text, rank = "pipeline (loop)", (10**9,)
+        elif stage in snap.groups:
+            text, rank = snap.group_label(stage), (snap.group_index[stage],)
+        else:
+            text, rank = snap.label(stage), number_key(snap.numbers.get(stage))
+        node = QTreeWidgetItem([text])
+        node.setFlags(Qt.ItemIsEnabled)
+        node.setData(0, Qt.UserRole + 1, list(rank))
+        if stage in snap.groups:
+            f = node.font(0)
+            f.setBold(True)
+            node.setFont(0, f)
+        group = snap.group_of(stage)
+        if group is not None:
+            container = self._node(snap, group)
+            kids = [container.child(i) for i in range(container.childCount())]
+            pos = next((i for i, k in enumerate(kids) if k.data(0, Qt.UserRole) is None
+                        and k.data(0, Qt.UserRole + 1) > list(rank)), len(kids))
+            container.insertChild(pos, node)
+        else:
+            pos = next((i for i in range(self.tree.topLevelItemCount())
+                        if self.tree.topLevelItem(i).data(0, Qt.UserRole + 1) > list(rank)),
+                       self.tree.topLevelItemCount())
+            self.tree.insertTopLevelItem(pos, node)
+        node.setExpanded(stage != PIPELINE)
+        self._stage_items[stage] = node
+        return node
 
     def _color(self, mid: str) -> QColor:
         return QColor(theme.series_color(self._index.get(mid, -1)))

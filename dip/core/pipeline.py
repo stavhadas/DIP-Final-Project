@@ -5,6 +5,7 @@ import re
 import sys
 import time
 import traceback
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -15,7 +16,7 @@ from .measurements import Measurement
 from .params import Float, Int, ParamSet
 
 _NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
-RESERVED_STAGES = {"pipeline"}
+RESERVED_STAGES = {"pipeline", "app"}
 
 
 class PipelineSettings(ParamSet):
@@ -37,6 +38,20 @@ class Node:
     name: str
     block: Block
     bindings: dict[str, tuple[str, str]]   # input port -> (stage, port)
+    group: str | None = None
+
+
+@dataclass
+class Group:
+    """A named, ordered phase of the pipeline (e.g. ``preprocessing``)."""
+    name: str
+    index: int                                    # 1-based, declaration order
+    description: str = ""
+    stages: list[str] = field(default_factory=list)   # run order (after validate)
+
+    @property
+    def label(self) -> str:
+        return f"[{self.index}] {self.name}"
 
 
 @dataclass
@@ -48,10 +63,17 @@ class RunResult:
     skipped: list[str] = field(default_factory=list)
 
 
-def stage_label(stage: str, numbers: dict[str, int]) -> str:
-    """``[3] blur`` if the stage has a number, else the plain name."""
+def stage_label(stage: str, numbers: dict[str, str]) -> str:
+    """``[3] blur`` / ``[1.2] blur`` if the stage has a number, else the plain name."""
     n = numbers.get(stage)
     return f"[{n}] {stage}" if n is not None else stage
+
+
+def number_key(number: str | None) -> tuple:
+    """Sort key for stage numbers: ``"2"`` < ``"10"``, ``"1.3"`` < ``"2.1"``; None last."""
+    if number is None:
+        return (10**9,)
+    return tuple(int(x) for x in str(number).split("."))
 
 
 def parse_ref(ref: str) -> tuple[str, str]:
@@ -72,7 +94,10 @@ class Pipeline:
         self.nodes: dict[str, Node] = {}
         self.display: tuple[str, str] | None = None
         self._order: list[str] | None = None
-        self.numbers: dict[str, int] = {}
+        self.numbers: dict[str, str] = {}          # stage -> "3" or "1.2" (grouped)
+        self.groups: dict[str, Group] = {}         # declaration order
+        self.group_of: dict[str, str] = {}         # stage -> group name
+        self._current_group: str | None = None
         self._last_logged_error: dict[str, str] = {}
 
     # ---------------------------------------------------------------- building
@@ -90,10 +115,40 @@ class Pipeline:
                 raise PipelineError(
                     f"{name}: {type(block).__name__} has no input '{port}' (inputs: {sorted(allowed)})")
             parsed[port] = parse_ref(ref)
+        if name in self.groups:
+            raise PipelineError(f"stage name {name!r} is already a group name")
         block.name = name
-        self.nodes[name] = Node(name, block, parsed)
+        self.nodes[name] = Node(name, block, parsed, self._current_group)
         self._order = None
         return block
+
+    @contextmanager
+    def group(self, name: str, description: str = ""):
+        """Stages added inside ``with p.group("name"):`` belong to that group.
+
+        Groups run in the order they are first declared; a stage may only use
+        outputs of its own or earlier groups. Re-entering a group appends to it.
+        """
+        if self._current_group is not None:
+            raise PipelineError(f"group {name!r} opened inside group {self._current_group!r}; "
+                                f"groups cannot be nested")
+        if not _NAME_RE.match(name):
+            raise PipelineError(f"group name {name!r} must be a Python identifier")
+        if name in RESERVED_STAGES:
+            raise PipelineError(f"group name {name!r} is reserved")
+        if name in self.nodes:
+            raise PipelineError(f"group name {name!r} is already a stage name")
+        g = self.groups.get(name)
+        if g is None:
+            g = self.groups[name] = Group(name, len(self.groups) + 1, description)
+        elif description and not g.description:
+            g.description = description
+        self._current_group = name
+        self._order = None
+        try:
+            yield g
+        finally:
+            self._current_group = None
 
     def set_display(self, ref: str) -> None:
         self.display = parse_ref(ref)
@@ -109,10 +164,46 @@ class Pipeline:
                     raise PipelineError(f"{node.name}.{port}: unknown stage '{stage}'")
                 if out not in self.nodes[stage].block.outputs:
                     raise PipelineError(f"{node.name}.{port}: stage '{stage}' has no output '{out}'")
-        # Kahn's algorithm, keeping insertion order where possible.
+        if self.groups:
+            loose = [n.name for n in self.nodes.values() if n.group is None]
+            if loose:
+                raise PipelineError(f"stage {loose[0]!r} is not in a group (when a pipeline uses "
+                                    f"groups, every stage must be in one)")
+            for node in self.nodes.values():
+                gi = self.groups[node.group].index
+                for port, (stage, out) in node.bindings.items():
+                    src = self.groups[self.nodes[stage].group]
+                    if src.index > gi:
+                        raise PipelineError(
+                            f"{node.name} ([{gi}] {node.group}) uses {stage}.{out} from later "
+                            f"group {src.label}; groups run in order")
+            order = []
+            for g in self.groups.values():
+                g.stages = self._kahn([n for n in self.nodes if self.nodes[n].group == g.name],
+                                      placed=set(order))
+                order += g.stages
+            self.numbers = {s: f"{self.groups[self.nodes[s].group].index}.{i + 1}"
+                            for g in self.groups.values() for i, s in enumerate(g.stages)}
+            self.group_of = {n: node.group for n, node in self.nodes.items()}
+        else:
+            order = self._kahn(list(self.nodes), placed=set())
+            self.numbers = {name: str(i + 1) for i, name in enumerate(order)}
+            self.group_of = {}
+        if self.display is None and order:
+            last = self.nodes[order[-1]].block
+            self.display = (order[-1], last.outputs[0]) if last.outputs else None
+        elif self.display is not None:
+            stage, port = self.display
+            if stage not in self.nodes or port not in self.nodes[stage].block.outputs:
+                raise PipelineError(f"display reference {stage}.{port} does not exist")
+        self._order = order
+        return order
+
+    def _kahn(self, names: list[str], placed: set[str]) -> list[str]:
+        """Topological order of ``names`` (Kahn), keeping insertion order where possible."""
         order: list[str] = []
-        placed: set[str] = set()
-        remaining = list(self.nodes)
+        placed = set(placed)
+        remaining = list(names)
         while remaining:
             for name in remaining:
                 deps = {s for s, _ in self.nodes[name].bindings.values()}
@@ -123,15 +214,6 @@ class Pipeline:
                     break
             else:
                 raise PipelineError(f"cycle detected among stages {remaining}")
-        if self.display is None and order:
-            last = self.nodes[order[-1]].block
-            self.display = (order[-1], last.outputs[0]) if last.outputs else None
-        elif self.display is not None:
-            stage, port = self.display
-            if stage not in self.nodes or port not in self.nodes[stage].block.outputs:
-                raise PipelineError(f"display reference {stage}.{port} does not exist")
-        self._order = order
-        self.numbers = {name: i + 1 for i, name in enumerate(order)}
         return order
 
     @property
@@ -140,15 +222,20 @@ class Pipeline:
             self.validate()
         return list(self._order)
 
-    def number(self, stage: str) -> int | None:
-        """1-based position of ``stage`` in the run (topological) order."""
+    def number(self, stage: str) -> str | None:
+        """``"3"`` (run position) or ``"1.2"`` (group 1, 2nd stage) when grouped."""
         if self._order is None:
             self.validate()
         return self.numbers.get(stage)
 
     def label(self, stage: str) -> str:
-        """Display name with its number, e.g. ``[3] blur``."""
+        """Display name with its number, e.g. ``[3] blur`` or ``[1.3] blur``."""
         return stage_label(stage, self.numbers if self._order is not None else {})
+
+    def group_label(self, group: str) -> str:
+        """``[1] preprocessing``."""
+        g = self.groups.get(group)
+        return g.label if g else group
 
     # --------------------------------------------------------------- lifecycle
     def setup(self) -> None:

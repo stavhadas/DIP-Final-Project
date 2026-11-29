@@ -16,7 +16,10 @@ python -m venv .venv
 ## Run
 
 ```powershell
-.\.venv\Scripts\python.exe main.py                       # debug GUI, webcam
+.\.venv\Scripts\python.exe main.py                       # default app on its pipeline, webcam
+.\.venv\Scripts\python.exe main.py --app blob_trail      # a specific app (on its pipeline)
+.\.venv\Scripts\python.exe main.py --pipeline example    # a pipeline alone, no app
+.\.venv\Scripts\python.exe main.py --list                # pipelines and apps
 .\.venv\Scripts\python.exe main.py --mode prod           # final output only
 .\.venv\Scripts\python.exe main.py --source synthetic    # no camera needed (moving ball)
 .\.venv\Scripts\python.exe main.py --source clip.mp4     # video file / image / image folder
@@ -52,7 +55,7 @@ In both modes, key presses and clicks on images are forwarded to the blocks as
   Note: a camera block's time includes waiting for the next frame from the
   sensor, so at 30 Hz it often takes most of the period.
 - **Numbering:** every stage has a number (its run position), shown wherever
-  its name appears: `[3] blur`.
+  its name appears: `[3] blur`, or `[1.3] blur` in a grouped pipeline.
 - **Stages** (left): a live thumbnail of every stage output, with its time and
   errors. Check a stage to show it in the main grid. Double-click a tile to
   focus it, and hover to read pixel values.
@@ -128,6 +131,56 @@ def build(source=None):
 Run it with `main.py --pipeline finger`. Two cameras means two sources:
 `p.add("cam2", CameraSource(index=1))`.
 
+### Groups
+
+Split the stages into ordered phases with `with p.group("name"):`. Stages are
+then numbered `[group.stage]` (`[1.2] gray`), and every debug view groups them
+(sidebar, config, statistics, timing bar, dataflow, overrun diagnostics).
+Reusable groups such as `preprocessing` live in `dip/groups.py`:
+
+```python
+from dip.groups import preprocessing
+
+p = Pipeline("finger", frequency_hz=30)
+refs = preprocessing(p, source)                     # [1] preprocessing: cam, gray, blur
+with p.group("finger_export"):
+    p.add("tip", FingerTip(), mask=refs["gray"])    # [2.1] tip
+with p.group("act_on_position"):
+    p.add("game", Game(), image=refs["color"], tip="tip.image")
+```
+
+A stage may only use outputs from its own or earlier groups. See
+[docs/000 - Infrastructure/pipeline.md](docs/000%20-%20Infrastructure/pipeline.md#groups).
+
+## Writing an app
+
+An **app** is the game on top of a pipeline (sounds, overlays, scoring). It
+runs on its own thread, reads the pipeline's published outputs and
+measurements, and renders what prod mode shows. A slow or crashing app never
+disturbs the pipeline. Add a module under `apps/`:
+
+```python
+from dip.core import App, Int, ParamSet, register_app
+
+@register_app("synth")
+class GestureSynth(App):
+    pipeline = "hands"                                   # the pipeline it runs on
+    inputs = {"frame": "cam.image", "right": "hands.right_pos"}   # "stage.output|measurement"
+    optional_inputs = {"angle": "hands.left_angle"}      # None when missing
+
+    class Params(ParamSet):
+        octave = Int(4, min=1, max=7)
+
+    def update(self, ctx, frame, right, angle=None):    # ctx.events = keys / clicks
+        canvas = frame.copy()
+        ...
+        return canvas                                    # shown in prod mode
+```
+
+Set the app that plain `main.py` starts in `apps/__init__.py`
+(`DEFAULT_APP = "synth"`). See
+[docs/000 - Infrastructure/apps.md](docs/000%20-%20Infrastructure/apps.md).
+
 ## Layout
 
 ```
@@ -137,5 +190,6 @@ dip/recording  Recorder (ring buffers, CSV)
 dip/blocks     sources, basic ops, analysis
 dip/gui        main window, prod view, debug panels
 pipelines/     pipeline definitions
+apps/          apps (game logic on a pipeline); DEFAULT_APP in apps/__init__.py
 configs/       saved configs   presets/  saved GUI presets   tests/  pytest
 ```

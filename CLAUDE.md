@@ -23,14 +23,15 @@ Use **virtualenv (`python -m venv .venv`), not uv**. This is Windows, Python 3.1
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 .\.venv\Scripts\python.exe -m pytest                                    # all tests
 .\.venv\Scripts\python.exe -m pytest tests/test_core.py::test_name      # single test
-.\.venv\Scripts\python.exe main.py                                      # debug GUI, webcam
+.\.venv\Scripts\python.exe main.py                                      # default app (apps.DEFAULT_APP) on its pipeline, webcam
 .\.venv\Scripts\python.exe main.py --source synthetic                   # no camera (moving ball, exports cam.truth)
 .\.venv\Scripts\python.exe main.py --headless --source synthetic --frames 200   # per-stage timing table
 .\.venv\Scripts\python.exe main.py --list                               # registered pipelines/blocks
 ```
 
 `main.py` options:
-- `--pipeline NAME` (default `example`)
+- `--app NAME` (default `apps.DEFAULT_APP`; `none` = pipeline only)
+- `--pipeline NAME` (default: the app's `pipeline`; given alone, it runs that pipeline with no app)
 - `--source` (camera index, file, folder or `synthetic`)
 - `--mode debug|prod`
 - `--config` (default `configs/<pipeline>.yaml`)
@@ -50,8 +51,13 @@ Text renders as boxes offscreen. See `docs/000 - Infrastructure/testing.md`. Put
 
 **Data model (`dip/core`):**
 - A `Pipeline` is a DAG of named stages. Each stage wraps a `Block` with `inputs`, `optional_inputs` and `outputs` ports, wired with `"stage.port"` references in `p.add(name, block, port="stage.port")`.
-- `validate()` topologically sorts the stages (Kahn's algorithm) and assigns 1-based **stage numbers**.
+- `validate()` topologically sorts the stages (Kahn's algorithm) and assigns **stage numbers**. Numbers are *strings*: `"3"`, or `"1.2"` in a grouped pipeline. Sort them with `number_key()`, never as ints.
 - Everywhere a stage name is shown to the user it must appear as `[n] name`. Use `pipeline.label()`, `snap.label()` or `stage_label()`.
+- **Groups:** `with p.group("name"):` declares ordered phases.
+  - When groups are used, every stage must be in one, and a stage may only read from its own or earlier groups.
+  - Each group gets a `<group>.time_ms` channel and per-group timing and overrun rows. Every GUI view nests stages under their group, colored by group (`theme.number_color`).
+  - Reusable group builders live in `dip/groups.py`.
+  - An ungrouped pipeline must keep working exactly as before.
 - `run_once` times each block and isolates exceptions. When a block fails:
   - stages that need its output as a required input are skipped;
   - optional inputs get `None`.
@@ -80,9 +86,16 @@ Text renders as boxes offscreen. See `docs/000 - Infrastructure/testing.md`. Put
 - `dip/core/timing.py` keeps rolling stats for each block plus `__work__`, `__overhead__`, `__sleep__` and `__interval__`. These feed the debug timing bar, where 100% = one period.
 - An overrun is a paced frame that missed its deadline. `OverrunLog` (`dip/core/overruns.py`) compares overrun frames with on-time frames per block, plus overhead, late start and other time. This powers the overrun diagnostics dialog.
 
+**Apps (`dip/core/app.py`, `app_runner.py`, `apps/`):**
+- An `App` is the game logic on top of a pipeline. It declares `pipeline`, `inputs` / `optional_inputs` as `"stage.output|measurement"` refs, and `update(ctx, **inputs) -> image`.
+- `AppRunner` runs it on its own thread on the **latest** snapshot. The pipeline only sets an Event, so it must never wait for the app or call into it.
+- With an app, prod mode shows the app's image, and keys/clicks go to the app's `ctx.events`, not the pipeline's.
+- App params are the `app` config section and are applied on the app thread. `app` is a reserved stage/group name.
+- Plain `main.py` starts `apps.DEFAULT_APP` on its pipeline. The selection logic is `resolve_run()`.
+
 **Registry:**
-- `@register_block` and `@register_pipeline("name")` register blocks and pipelines.
-- Every module in `pipelines/` is imported automatically by `discover("pipelines")`.
+- `@register_block`, `@register_pipeline("name")` and `@register_app("name")` register blocks, pipelines and apps.
+- Every module in `pipelines/` and `apps/` is imported automatically by `discover()`.
 
 **GUI (`dip/gui`, PySide6 + pyqtgraph):**
 - `main_window.py` switches between the prod view and the debug widget (F1).

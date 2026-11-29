@@ -23,6 +23,22 @@ def series_color(index: int) -> str:
     return SERIES[index] if 0 <= index < len(SERIES) else OTHER
 
 
+def number_color(number: str | int | None) -> str:
+    """Series color for a stage number: ``"3"`` -> 3rd color; ``"2.1"`` -> its group's (2nd) color.
+
+    So in a grouped pipeline every stage takes its group's color.
+    """
+    if number is None:
+        return OTHER
+    head = str(number).split(".")[0]
+    return series_color(int(head) - 1) if head.isdigit() else OTHER
+
+
+def number_bgr(number: str | int | None) -> tuple[int, int, int]:
+    c = QColor(number_color(number))
+    return c.blue(), c.green(), c.red()
+
+
 def series_bgr(index: int) -> tuple[int, int, int]:
     c = QColor(series_color(index))
     return c.blue(), c.green(), c.red()

@@ -7,7 +7,7 @@ import traceback
 from collections import deque
 from typing import Callable
 
-from dip.config.store import ConfigStore
+from dip.config.store import APP_SECTION, ConfigStore
 from dip.recording.recorder import Recorder
 
 from .block import BlockContext
@@ -93,7 +93,9 @@ class PipelineRunner:
 
     def overrun_report(self) -> dict:
         """Diagnostics: block times in overrun frames vs normal frames."""
-        return self.overrun_log.report(self.pipeline.order, self.pipeline.numbers)
+        pipe = self.pipeline
+        return self.overrun_log.report(pipe.order, pipe.numbers,
+                                       groups={g.name: list(g.stages) for g in pipe.groups.values()})
 
     def post_event(self, event: dict) -> None:
         self._events.append(event)
@@ -188,7 +190,7 @@ class PipelineRunner:
             self.timing.add(INTERVAL, (t_begin - self._last_begin) * 1e3)
         self._last_begin = t_begin
 
-        self.store.apply_pending()
+        self.store.apply_pending(exclude=(APP_SECTION,))   # the app thread applies its own
         settings = self.pipeline.settings
         self.timing.set_window(settings.timing_window)
         self.recorder.buffer_seconds = settings.stats_buffer_s
@@ -216,6 +218,12 @@ class PipelineRunner:
             self.timing.add(name, ms)
             res.measurements.setdefault(name, {})["time_ms"] = Scalar(ms)
         self.timing.add(WORK, work_ms)
+        group_ms = {}
+        for g in self.pipeline.groups.values():
+            ms = sum(res.block_ms.get(n, 0.0) for n in g.stages)
+            group_ms[g.name] = ms
+            self.timing.add(g.name, ms)          # group names never clash with stage names
+            res.measurements[g.name] = {"time_ms": Scalar(ms)}
 
         summary = self.timing.summary()
         f = settings.frequency_hz
@@ -230,6 +238,7 @@ class PipelineRunner:
         timing = {
             "period_ms": 1000.0 / f if f > 0 else None,
             "blocks": {n: summary[n] for n in self.pipeline.order if n in summary},
+            "groups": {g: summary[g] for g in group_ms if g in summary},
             "work": summary.get(WORK),
             "overhead": overhead,
             "sleep": summary.get(SLEEP),
@@ -244,6 +253,9 @@ class PipelineRunner:
             channels=flatten_channels(res.measurements), block_ms=res.block_ms,
             errors=res.errors, skipped=res.skipped, display=self.pipeline.display,
             timing=timing, numbers=dict(self.pipeline.numbers),
+            groups={g.name: list(g.stages) for g in self.pipeline.groups.values()},
+            group_index={g.name: g.index for g in self.pipeline.groups.values()},
+            group_ms=group_ms,
         )
         self.recorder.on_frame(snap)
         with self._lock:

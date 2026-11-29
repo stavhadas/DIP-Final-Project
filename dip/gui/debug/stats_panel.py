@@ -4,9 +4,11 @@ from __future__ import annotations
 import numpy as np
 import pyqtgraph as pg
 from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QBrush, QColor, QIcon, QPixmap
 from PySide6.QtWidgets import (QCheckBox, QFileDialog, QHBoxLayout, QLabel, QPushButton,
                                QSplitter, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
+from dip.core.pipeline import number_key
 from dip.recording.recorder import Recorder
 
 from .. import theme
@@ -20,10 +22,13 @@ def group_key(channel: str, grouped: bool) -> str:
 class StatsPanel(QWidget):
     changed = Signal()
 
-    def __init__(self, recorder: Recorder, numbers: dict[str, int] | None = None, parent=None):
+    def __init__(self, recorder: Recorder, numbers: dict[str, str] | None = None,
+                 groups: dict[str, list[str]] | None = None, parent=None):
         super().__init__(parent)
         self.recorder = recorder
         self.numbers = numbers or {}
+        self.groups = dict(groups or {})
+        self._group_of = {s: g for g, stages in self.groups.items() for s in stages}
         lay = QHBoxLayout(self)
         lay.setContentsMargins(4, 4, 4, 4)
         split = QSplitter(Qt.Horizontal)
@@ -80,35 +85,71 @@ class StatsPanel(QWidget):
         self._muted = True
         for ch in new:
             stage, _, rest = ch.partition(".")
-            parent = self._stage_items.get(stage)
-            if parent is None:
-                parent = QTreeWidgetItem([self.stage_label(stage)])
-                parent.setFlags(Qt.ItemIsEnabled)
-                order = self.numbers.get(stage, 10**6)
-                parent.setData(0, Qt.UserRole + 1, order)
-                pos = next((i for i in range(self.tree.topLevelItemCount())
-                            if self.tree.topLevelItem(i).data(0, Qt.UserRole + 1) > order),
-                           self.tree.topLevelItemCount())
-                self.tree.insertTopLevelItem(pos, parent)
-                self._stage_items[stage] = parent
-                parent.setExpanded(stage != "pipeline")
+            parent = self._node(stage)
             it = QTreeWidgetItem([rest or ch])
             it.setData(0, Qt.UserRole, ch)
             it.setFlags(Qt.ItemIsEnabled | Qt.ItemIsUserCheckable)
             it.setCheckState(0, Qt.Checked if ch in selected else Qt.Unchecked)
-            parent.addChild(it)
-            parent.sortChildren(0, Qt.AscendingOrder)
+            # channels first (alphabetical), then child stages (a group's) by run order
+            names = [parent.child(i).text(0) for i in range(parent.childCount())
+                     if parent.child(i).data(0, Qt.UserRole) is not None]
+            parent.insertChild(sum(n < it.text(0) for n in names), it)
             self._items[ch] = it
         self._muted = False
 
+    def _rank(self, name: str) -> int:
+        """Run-order rank of a stage or group (``pipeline`` first)."""
+        if name == "pipeline":
+            return -1
+        if name in self.groups:
+            return (list(self.groups).index(name) + 1) * 1000
+        key = number_key(self.numbers.get(name))
+        return key[0] * 1000 + (key[1] if len(key) > 1 else 0)
+
+    def _node(self, name: str) -> QTreeWidgetItem:
+        """Tree item of a stage / group / ``pipeline`` (created in run order on first use)."""
+        node = self._stage_items.get(name)
+        if node is not None:
+            return node
+        node = QTreeWidgetItem([self.stage_label(name)])
+        node.setFlags(Qt.ItemIsEnabled)
+        rank = self._rank(name)
+        node.setData(0, Qt.UserRole + 1, rank)
+        if name in self.groups:
+            gi = list(self.groups).index(name) + 1
+            f = node.font(0)
+            f.setBold(True)
+            node.setFont(0, f)
+            node.setForeground(0, QBrush(QColor(theme.TEXT)))
+            pm = QPixmap(10, 10)
+            pm.fill(QColor(theme.series_color(gi - 1)))
+            node.setIcon(0, QIcon(pm))
+        group = self._group_of.get(name)
+        if group is not None:
+            container = self._node(group)
+            kids = [container.child(i) for i in range(container.childCount())]
+            pos = next((i for i, k in enumerate(kids)
+                        if k.data(0, Qt.UserRole) is None and k.data(0, Qt.UserRole + 1) > rank),
+                       len(kids))
+            container.insertChild(pos, node)
+        else:
+            pos = next((i for i in range(self.tree.topLevelItemCount())
+                        if self.tree.topLevelItem(i).data(0, Qt.UserRole + 1) > rank),
+                       self.tree.topLevelItemCount())
+            self.tree.insertTopLevelItem(pos, node)
+        node.setExpanded(name != "pipeline")
+        self._stage_items[name] = node
+        return node
+
     def stage_label(self, stage: str) -> str:
+        if stage in self.groups:
+            return f"[{list(self.groups).index(stage) + 1}] {stage}"
         n = self.numbers.get(stage)
         return f"[{n}] {stage}" if n is not None else stage
 
     def channel_label(self, channel: str) -> str:
         stage, _, rest = channel.partition(".")
-        n = self.numbers.get(stage)
-        return f"[{n}] {channel}" if n is not None else channel
+        return f"{self.stage_label(stage)}.{rest}" if rest else self.stage_label(stage)
 
     def _on_item_changed(self, item, _col):
         if self._muted:

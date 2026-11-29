@@ -1,4 +1,4 @@
-"""Registries so blocks and pipelines can be looked up by name (CLI, GUI)."""
+"""Registries so blocks, pipelines and apps can be looked up by name (CLI, GUI)."""
 from __future__ import annotations
 
 import importlib
@@ -7,6 +7,7 @@ from typing import Callable
 
 BLOCKS: dict[str, type] = {}
 PIPELINES: dict[str, Callable] = {}
+APPS: dict[str, type] = {}
 
 
 def register_block(cls):
@@ -19,6 +20,15 @@ def register_pipeline(name: str):
     def deco(fn):
         PIPELINES[name] = fn
         return fn
+    return deco
+
+
+def register_app(name: str):
+    """Decorate an ``App`` subclass; ``main.py --app name`` runs it."""
+    def deco(cls):
+        cls.app_name = name
+        APPS[name] = cls
+        return cls
     return deco
 
 

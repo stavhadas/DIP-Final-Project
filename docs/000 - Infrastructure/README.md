@@ -5,6 +5,7 @@ a **pipeline** of numbered processing **blocks** that runs on its own thread, a
 live **config** system, **measurements** that blocks export, a **recorder** for
 statistics, and a **GUI** with a *prod* mode (just the result or game) and a
 *debug* mode (every stage, overlays, labels, the dataflow diagram, timing, plots).
+On top of a pipeline, an **app** (the game) reads the results on its own thread.
 
 The aim is to make a new algorithm cheap to write and easy to debug: write a
 `Block`, wire it into a `Pipeline`, then tune its params and watch its outputs
@@ -15,7 +16,8 @@ and measurements live.
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
-.\.venv\Scripts\python.exe main.py                         # debug GUI on the webcam
+.\.venv\Scripts\python.exe main.py                         # default app on its pipeline, webcam
+.\.venv\Scripts\python.exe main.py --list                  # pipelines and apps
 .\.venv\Scripts\python.exe main.py --source synthetic      # no camera: moving test ball
 .\.venv\Scripts\python.exe main.py --mode prod             # final output only
 .\.venv\Scripts\python.exe main.py --headless --source synthetic --frames 200
@@ -39,7 +41,12 @@ flowchart LR
     end
     DBG -- "param edits" --> CFG
     DBG -- "pause / step / reset" --> worker
-    PROD -- "keys & clicks → ctx.events" --> worker
+    SNAP -- "new result (Event)" --> APP
+    subgraph appthread["app thread (AppRunner)"]
+        APP["App.update<br/>game logic on the latest result"]
+    end
+    APP -- "rendered frame" --> PROD
+    PROD -- "keys & clicks → ctx.events" --> APP
 ```
 
 - The **pipeline thread** owns the blocks. One iteration does these steps in order:
@@ -53,6 +60,9 @@ flowchart LR
   it. The only data that crosses threads: snapshots (worker → GUI), and config
   edits, control flags and input events (GUI → worker), all behind locks or
   thread-safe queues.
+- The **app thread** runs the game (`App.update`) on the latest snapshot and
+  publishes its rendered frame; prod mode shows it. The pipeline never waits
+  for the app. See [apps.md](apps.md).
 - Every stage gets a **number** = its position in the run order (`[1] cam`,
   `[2] gray`, …). The GUI shows the number wherever it shows the stage name.
   Ids in files stay plain names (`blur.image`, `blob.centroid.x`), so configs
@@ -69,12 +79,14 @@ flowchart LR
 | `dip/core/runner.py` | `PipelineRunner` worker thread, pacing, snapshots |
 | `dip/core/timing.py` | `TimingStats` rolling statistics |
 | `dip/core/snapshot.py` | `FrameSnapshot` |
-| `dip/core/registry.py` | `@register_block`, `@register_pipeline`, discovery |
+| `dip/core/registry.py` | `@register_block`, `@register_pipeline`, `@register_app`, discovery |
+| `dip/core/app.py`, `app_runner.py` | `App` (game logic) and its `AppRunner` thread |
 | `dip/config/store.py` | `ConfigStore` (live edits, YAML) |
 | `dip/recording/recorder.py` | `Recorder` (ring buffers, CSV) |
 | `dip/blocks/` | ready blocks: sources, basic ops, analysis |
 | `dip/gui/` | main window, image widget, theme, `debug/` panels |
 | `pipelines/` | pipeline definitions (auto-discovered) |
+| `apps/` | apps (auto-discovered); `DEFAULT_APP` in `apps/__init__.py` |
 | `configs/`, `presets/` | saved configs and GUI presets |
 | `tests/` | pytest suite |
 
@@ -87,3 +99,4 @@ flowchart LR
 5. [recording.md](recording.md): recording statistics and CSV export
 6. [gui.md](gui.md): prod/debug modes, every panel, shortcuts, presets, game input
 7. [testing.md](testing.md): tests, headless runs, synthetic source, GUI smoke tests
+8. [apps.md](apps.md): apps (the game on top of a pipeline), threading, input, default app
