@@ -6,6 +6,8 @@ overlays and labels, a dataflow diagram, live config, statistics, timing).
 
 **Full infrastructure documentation: [docs/000 - Infrastructure/](docs/000%20-%20Infrastructure/README.md).**
 
+**Project (Air Synth) docs: [docs/roadmap.md](docs/roadmap.md).**
+
 ## Setup
 
 ```powershell

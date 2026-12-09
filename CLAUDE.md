@@ -7,13 +7,31 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 This is the framework for a Digital Image Processing final project. It runs a camera through a pipeline of numbered image-processing blocks and shows the result (later a game) in a GUI that has a **prod** mode and a **debug** mode.
 
 Course constraints:
-- **classical algorithms only** (no deep learning)
+- **classical algorithms and classical machine learning** (e.g. SVM, k-NN, random forest, GMM, k-means); **no deep learning / neural networks**
 - 1–2 PC cameras
 - about 4 days of work
 
-The actual project is not chosen yet. `pipelines/example.py` is a placeholder that tracks a blob. The user tunes its `frequency_hz` by hand, so don't change it.
+**The chosen project is Air Synth**, a webcam instrument played in the air. The hands control pitch, volume and chords.
 
-Full infrastructure docs are in `docs/000 - Infrastructure/`. Read the relevant page before changing a subsystem, and update it when behavior changes.
+`pipelines/example.py` and `apps/example.py` stay as framework examples (blob tracking). The user tunes the example's `frequency_hz` by hand, so don't change it.
+
+**Docs map:**
+
+| Path | Contents |
+| --- | --- |
+| `docs/roadmap.md` | steps and status |
+| `docs/000 - Infrastructure/` | framework docs |
+| `docs/001 - System Requirements/README.md` | overall app requirements |
+| `docs/002 - Algo Pipeline/architecture_overview.md` | major stages (groups) and substages (blocks), plus the pipeline → app interface contract |
+| `docs/002 - Algo Pipeline/blocks/` | one doc per block, copied from `_template.md` and listed in `blocks/README.md` |
+| `docs/003 - Game/README.md` | how to play, and the app implementation |
+
+Several sections are still `> TODO:` skeletons. Rules for docs:
+- Before changing a subsystem, read its page.
+- When you add or change a block, the app or framework behavior, fill in or update its doc in the same change:
+  - a block's doc and its row in the index;
+  - the overview and the interface contract;
+  - the game doc.
 
 ## Environment & commands
 
