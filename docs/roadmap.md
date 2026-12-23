@@ -16,3 +16,4 @@ Air Synth – a webcam instrument played in the air.
 ## Related
 
 - Framework docs: [000 - Infrastructure](000%20-%20Infrastructure/README.md)
+- Preliminary report for the course: [preliminary-report](preliminary-report/README.md)
