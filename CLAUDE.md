@@ -11,7 +11,14 @@ Course constraints:
 - 1–2 PC cameras
 - about 4 days of work
 
-**The chosen project is Air Synth**, a webcam instrument played in the air. The hands control pitch, volume and chords.
+**The chosen project is Air Synth**, a webcam instrument played in the air. `docs/001 - System Requirements/README.md` is the source of truth for its specs. In short:
+- **Right hand = note:** 1–5 fingers = Do Re Mi Fa Sol, "L" = La, "shaka" = Ti, fist = silence. The note sounds while the pose is held.
+- **Left hand = pitch and intensity:** tilt = octave (LOW / MIDDLE / HIGH), height = loudness.
+- **Stage 1 (MVP):** two blue gloves, one zone per hand (the image half decides left/right), free play.
+- **Stage 2:** gesture menu (swipe / hold), skippable tutorial, Guitar Hero-style song game with a score. Songs are made of notes, not chords.
+- **Advanced:** left/right detection without zones, and no gloves. The pipeline outputs stay the same, so the game doesn't change.
+- **The player is not a musician:** use Do Re Mi names everywhere (UI, docs, song files) and plain words on screen (never "octave"). Each note keeps the same color + name + pose icon. The camera view fills the screen, with everything overlaid.
+- **Performance is "good enough to play":** about 30 fps is a target, not a must.
 
 `pipelines/example.py` and `apps/example.py` stay as framework examples (blob tracking). The user tunes the example's `frequency_hz` by hand, so don't change it.
 
