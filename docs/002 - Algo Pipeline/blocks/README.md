@@ -6,6 +6,8 @@ To add a block, copy [`_template.md`](_template.md) to `<nn>-<block>.md` and add
 
 | # | Block | Group | Inputs | Outputs | Measurements | Doc |
 | --- | --- | --- | --- | --- | --- | --- |
-| | | | | | | |
+| 1.1 | `cam` | preprocessing | – | `image` | – | [01-cam](01-cam.md) |
+| 1.2 | `median` | preprocessing | `image` | `image` | – | [02-median](02-median.md) |
+| 1.3 | `steady` | preprocessing | `image` | `image`, `motion` | `motion_fraction` | [03-steady](03-steady.md) |
 
-> TODO: one row per block once the architecture is decided.
+> TODO: the blocks of stages [2]–[5], added by their stage plans.

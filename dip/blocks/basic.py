@@ -39,6 +39,18 @@ class GaussianBlur(Block):
 
 
 @register_block
+class MedianBlur(Block):
+    """Removes isolated wrong pixels and keeps edges sharp."""
+    inputs = ("image",)
+
+    class Params(ParamSet):
+        ksize = Int(3, min=1, max=15, step=2, description="Window size (odd, 1 = off)")
+
+    def process(self, ctx, image):
+        return image if self.p.ksize == 1 else cv2.medianBlur(image, self.p.ksize)
+
+
+@register_block
 class Threshold(Block):
     inputs = ("image",)
 

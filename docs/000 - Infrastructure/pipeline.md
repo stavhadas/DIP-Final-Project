@@ -205,6 +205,8 @@ in the status bar and the prod view).
 | `SyntheticSource` | → image | moving ball + noise; measures `truth` (ground-truth `Point`) |
 | `Grayscale` | image → image | passes gray through |
 | `GaussianBlur` | image → image | ksize (odd), sigma |
+| `MedianBlur` | image → image | ksize (odd, 1 = off) |
+| `TemporalDenoise` | image → image, motion | running average only where nothing moves; alpha (1 = off), motion_threshold; measures `motion_fraction` |
 | `Threshold` | image → image | binary / otsu / adaptive; measures `threshold` |
 | `ColorMask` | image → image, hsv | HSV ranges, `hue_wrap` for red; measures `coverage` |
 | `Morphology` | image → image | open/close/erode/dilate/… |

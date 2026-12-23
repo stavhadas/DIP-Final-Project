@@ -12,6 +12,7 @@
 | `tests/test_config_recorder_runner.py` | ConfigStore pending/apply, clamping, save/revert, load warnings and defaults; recorder NaN gaps, history trimming, CSV; headless runner tracking the synthetic ball against ground truth; overrun diagnostics naming a block that spikes every 5th frame (report, CSV, clear); threaded runner pause/step and live config |
 | `tests/test_apps.py` | app input resolution (outputs, measurements, Scalar → float, optional → None); a slow app doesn't slow the pipeline and skips results; waiting on a missing input; app errors isolated; events; `app` config section; `main.resolve_run` selection |
 | `tests/test_presets.py` | preset round-trip, unknown keys, old files without new fields |
+| `tests/test_preprocessing.py` | Air Synth stage [1], on drawn images: the median removes bad pixels and keeps finger gaps; `TemporalDenoise` reduces flicker, leaves no trail and restarts on reset or a new shape; the `air_synth` pipeline runs |
 
 The tests don't need a camera or a display.
 

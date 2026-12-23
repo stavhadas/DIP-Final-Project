@@ -58,6 +58,16 @@ The stages are pipeline [groups](../000%20-%20Infrastructure/pipeline.md#groups)
 
 **It works when** both hands and the gaps between open fingers are still sharp, and still areas of the picture don't flicker.
 
+**Blocks** (built; still to be checked live with the webcam)
+
+| Block | What it does |
+| --- | --- |
+| [[1.1] cam](blocks/01-cam.md) | Capture at 640×480 and mirror |
+| [[1.2] median](blocks/02-median.md) | Remove isolated wrong pixels inside a frame (3×3 median) |
+| [[1.3] steady](blocks/03-steady.md) | Remove flicker between frames: average over time, only where nothing moves |
+
+Stage [2] reads `steady.image`.
+
 ### [2] glove_detection
 
 **Problem.** Find the gloves in a full room, and know which one is the right hand.
@@ -73,7 +83,7 @@ The stages are pipeline [groups](../000%20-%20Infrastructure/pipeline.md#groups)
 
 **It works when** both hands are found in people and rooms that weren't used to build it, without calibration.
 
-**Open question: how to stay reliable in different light?** This is the main scene risk, because every later stage depends on the mask. See the [first measurements](#first-measurements).
+**Open question: how to stay reliable in different light?** This is the main scene risk, because every later stage depends on the mask.
 
 ### [3] right_hand
 
@@ -91,6 +101,8 @@ The stages are pipeline [groups](../000%20-%20Infrastructure/pipeline.md#groups)
 **Open questions**
 - **Must the player leave gaps between the fingers?** The planned poses for 2, 3 and 4 hold the fingers together. Requiring gaps makes recognition easier but playing harder.
 - **How do we make sure it works for new people?** Hands differ in proportions, and everyone holds a pose a little differently. This is the main person risk. If the chosen method learns from examples, the team provides them once during development, and never the player.
+
+**Note:** the installed OpenCV (5.1) has no built-in SVM or HOG. If the stage plan chooses them, they must come from another library or be written by us.
 
 ### [4] left_hand
 
@@ -156,21 +168,30 @@ The **app** owns the music: note names, holding an unclear note briefly, fades, 
 - The sound must keep playing smoothly even when the video is slow ([NFR-4](../001%20-%20System%20Requirements/README.md#non-functional-requirements)). How this is done belongs to [003 – Game](../003%20-%20Game/README.md#audio-engine).
 - The time from gesture to sound (NFR-2, about 150 ms) is shared by the camera, all the stages, the app and the sound. Any smoothing in stages 3 and 4 uses up part of it.
 
-## First measurements
-
-A quick test on the photos of the [preliminary report](../preliminary-report/README.md). It covers **one person**, and the light changes were made artificially, so these are hints for the stage plans and not proof.
-
-| Stage | What was seen |
-| --- | --- |
-| [2] | The glove's blue is very consistent, but nearby teal mugs are close to it. Half the brightness and light from one side caused little or no damage. A fixed color range lost the gloves completely in a warm color cast, and adapting the range to the picture recovered them. Strong bright light and a cool color cast still failed in both cases |
-| [3] | Counting the gaps between fingers can't work on the current poses, because the fingers are held together in poses 2, 3 and 4. A simple classifier trained on the hand's shape coped with rotated and stretched copies, and recognized the hands of another photo. Its mistakes came where the light had already damaged the mask. New people are still untested |
-| [4] | The three tilt photos measured −32°, −3° and +47°, so a ±20° limit separates them |
-| All | The installed OpenCV (5.1) has no built-in SVM or HOG. If a stage plan chooses them, they must come from another library or be written by us |
-
 ## Debug & tuning
 
-> TODO: filled in by the stage plans: which stages, overlays and channels to watch, and the tuning order.
+**[1] preprocessing.** Run `main.py --pipeline air_synth`, and tune in this order:
+
+| Step | Watch | Good when | If not |
+| --- | --- | --- | --- |
+| 1 | `cam.image` | The right hand is on the right, and finger gaps are visible at playing distance | Check `cam.mirror`; try a larger camera size |
+| 2 | `steady.motion` and the channel `steady.motion_fraction`, holding still | Almost black, near 0 | Raise `steady.motion_threshold` |
+| 3 | `steady.image`, waving and changing poses quickly | No trail, and the gaps stay open | Lower `steady.motion_threshold`; set `median.ksize` to 1 |
+| 4 | The same in dimmer light and in a second room | The same values work in both | Retune once |
+
+A filter that makes no visible difference when switched off (`median.ksize` = 1, `steady.alpha` = 1) is removed.
+
+> TODO: stages [2]–[5], filled in by their stage plans.
 
 ## Course-material mapping
 
-> TODO: filled in by the stage plans: which course subjects each stage uses, and which algorithms were not taught.
+| Block | Algorithm | Course subject |
+| --- | --- | --- |
+| [1.2] median | Median filter | Spatial filtering, denoising |
+| [1.3] steady | Running average over time | Temporal averaging (spatial filtering lecture) |
+| [1.3] steady | Difference between frames, threshold | Video and motion |
+| [1.3] steady | Growing the moving area (dilation) | Morphology |
+
+Nothing in stage [1] is outside the syllabus.
+
+> TODO: stages [2]–[5], filled in by their stage plans.
