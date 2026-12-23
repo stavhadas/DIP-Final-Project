@@ -269,12 +269,13 @@ The rule is **"good enough to play"**, not a fixed frame rate. The numbers are g
 | --- | --- | --- | --- |
 | NFR-1 | Frame rate | About 30 fps | About 15 fps or more, if it feels steady |
 | NFR-2 | Gesture to sound | About 150 ms | About 250 ms, if the player can still keep time in an Easy song |
-| NFR-3 | Pose recognition | About 90% correct on a recorded test | Lower, if the errors are brief and don't disturb playing |
+| NFR-3 | Pose recognition | About 90% correct in a live test, with people who weren't used to build it | Lower, if the errors are brief and don't disturb playing |
 
 - **NFR-4 Audio:** no audible clicks or gaps, even when the video is slow.
 - **NFR-5 Tuning:** detection and mapping parameters can be changed live in debug mode.
 - **NFR-6 Testing:** the vision part can be tested from recordings, without a camera.
 - **NFR-7 Ease of use:** a non-musician plays a correct note within about 1 minute, using only what is on screen.
+- **NFR-8 Any player, any room:** it works for anyone wearing the gloves, in the conditions of [Environment & hardware](#environment--hardware). The player never records examples or trains the system. Calibration is only a fallback.
 
 ## Environment & hardware
 
@@ -308,6 +309,7 @@ The rule is **"good enough to play"**, not a fixed frame rate. The numbers are g
 - [ ] A fist, or removing the right hand, gives silence.
 - [ ] A simple melody can be played comfortably.
 - [ ] A non-musician plays a correct note within about 1 minute without help.
+- [ ] It works for a person and a room that weren't used to build it, with no training.
 
 **Stage 2**
 - [ ] A song can be chosen with gestures only.
