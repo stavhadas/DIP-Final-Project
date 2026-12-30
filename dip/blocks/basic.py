@@ -130,6 +130,30 @@ class Morphology(Block):
 
 
 @register_block
+class CleanMask(Block):
+    """Makes a mask solid: opening removes specks, closing fills small holes,
+    then connected regions smaller than ``min_area`` are deleted."""
+    inputs = ("mask",)
+
+    class Params(ParamSet):
+        open_ksize = Int(3, min=1, max=31, step=2, description="Removes specks (odd, 1 = off)")
+        close_ksize = Int(3, min=1, max=31, step=2, description="Fills holes (odd, 1 = off)")
+        min_area = Int(300, min=0, max=100000, step=50,
+                       description="Smaller regions are deleted (pixels)")
+
+    def process(self, ctx, mask):
+        p = self.p
+        for op, k in ((cv2.MORPH_OPEN, p.open_ksize), (cv2.MORPH_CLOSE, p.close_ksize)):
+            if k > 1:
+                mask = cv2.morphologyEx(mask, op, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k)))
+        _, labels, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
+        keep = stats[:, cv2.CC_STAT_AREA] >= p.min_area
+        keep[0] = False                                 # label 0 is the background
+        ctx.measure("regions", int(np.count_nonzero(keep)))
+        return np.where(keep, 255, 0).astype(np.uint8)[labels]
+
+
+@register_block
 class Resize(Block):
     inputs = ("image",)
 
