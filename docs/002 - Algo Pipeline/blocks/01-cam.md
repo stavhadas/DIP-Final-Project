@@ -41,7 +41,7 @@ Only the open camera. It reopens when the index, size or backend changes. `reset
 
 - **The camera can't be opened or read:** the stage shows an error, and the later stages are skipped. Check `index`, and that no other program is using the camera.
 - **Left and right are swapped:** only the camera mirrors by default. For a video file turn on `cam.mirror`. Image files are never mirrored.
-- **Fingers merge at normal playing distance:** try a larger size.
+- **Fingers merge at playing distance:** at 1.5 m a finger is about 6 pixels wide and the gaps are 2–3 pixels (estimate for a typical webcam). First set `clean.close_ksize` to 1. Then try a larger size, or cut out the middle of a larger picture. In a timing test, 960×720 took 42 ms instead of 18 ms for [1.2]–[2.3]. All pixel sizes in [2.2], [2.3] and the calibration must then grow too.
 
 ## Debug view
 

@@ -22,6 +22,7 @@ python -m venv .venv
 .\.venv\Scripts\python.exe main.py --app blob_trail      # a specific app (on its pipeline)
 .\.venv\Scripts\python.exe main.py --pipeline example    # a pipeline alone, no app
 .\.venv\Scripts\python.exe main.py --list                # pipelines and apps
+.\.venv\Scripts\python.exe main.py --pipeline air_synth_calibration   # Air Synth: skin color calibration
 .\.venv\Scripts\python.exe main.py --mode prod           # final output only
 .\.venv\Scripts\python.exe main.py --source synthetic    # no camera needed (moving ball)
 .\.venv\Scripts\python.exe main.py --source clip.mp4     # video file / image / image folder
@@ -110,7 +111,7 @@ Rules:
 - An exception in a block is shown on that stage. Blocks that depend on it are
   skipped for that frame, and the loop keeps running.
 - Measurement types (`dip/core/measurements.py`): `Scalar, Point, Points,
-  Circle, BBox, Line, Contour, Text, Mask`.
+  Circle, Circles, BBox, Line, Contour, Text, Mask`.
 
 ## Writing a pipeline
 

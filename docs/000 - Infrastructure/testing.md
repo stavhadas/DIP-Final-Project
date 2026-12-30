@@ -13,6 +13,8 @@
 | `tests/test_apps.py` | app input resolution (outputs, measurements, Scalar → float, optional → None); a slow app doesn't slow the pipeline and skips results; waiting on a missing input; app errors isolated; events; `app` config section; `main.resolve_run` selection |
 | `tests/test_presets.py` | preset round-trip, unknown keys, old files without new fields |
 | `tests/test_preprocessing.py` | Air Synth stage [1], on drawn images: the median removes bad pixels and keeps finger gaps; `TemporalDenoise` reduces flicker, leaves no trail and restarts on reset or a new shape; the `air_synth` pipeline runs |
+| `tests/test_hand_detection.py` | Air Synth stage [2], on drawn images: the skin range accepts light and dark skin-like colors and rejects others; `CleanMask` removes specks, holes and small regions and keeps finger gaps; `PalmCandidates` finds palms, also on a bare arm; HOG and `HandCheck` with a small hand-made model; `HandRoles` on hand-made lists of places; the `air_synth` pipeline runs |
+| `tests/test_training.py` | the scripts in `training/hand_check`: labeling rule, a drawn photo becomes labeled examples, cut-off label files |
 
 The tests don't need a camera or a display.
 

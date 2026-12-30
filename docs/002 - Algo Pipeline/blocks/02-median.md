@@ -22,7 +22,7 @@ Remove isolated wrong pixels inside a frame, without blurring finger edges or cl
 | Option | For | Against |
 | --- | --- | --- |
 | No spatial filter | Fastest, sharpest | Bad pixels reach the mask and the motion check in [1.3] |
-| Gaussian blur | Taught, very fast, good on fine random noise | Mixes glove and background colors at edges, and starts closing narrow gaps |
+| Gaussian blur | Taught, very fast, good on fine random noise | Mixes hand and background colors at edges, and starts closing narrow gaps |
 | **Median 3×3 (chosen)** | Taught, fast, removes isolated pixels, keeps edges | Can't remove larger noise blotches; a big window rounds fingertips |
 | Bilateral filter | Smooths and keeps edges | Slower, two more values to tune, not found in the lectures so far |
 | Anisotropic diffusion (Perona–Malik) | Taught, keeps edges | Repeats many steps per frame, so it is the slowest here |

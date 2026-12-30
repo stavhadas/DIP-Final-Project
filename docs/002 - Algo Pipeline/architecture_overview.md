@@ -2,7 +2,7 @@
 
 [← Roadmap](../roadmap.md) · Requirements: [001](../001%20-%20System%20Requirements/README.md) · Block docs: [blocks/](blocks/README.md)
 
-This page describes the **high-level stages** of the Air Synth pipeline (project stage 1: blue gloves, one zone per hand, free play): what each stage must do, why it exists, and what it passes on.
+This page describes the **high-level stages** of the Air Synth pipeline (project stage 1: bare hands, one zone per hand, free play): what each stage must do, why it exists, and what it passes on.
 
 It doesn't choose algorithms. Each stage gets its own plan later, which splits it into blocks and picks the algorithm for each one.
 
@@ -13,7 +13,7 @@ The pipeline gets a camera picture and has to answer two questions: **which note
 ```
                                                +-> [3] right_hand --+
                                                |    which pose?     |
-camera -> [1] preprocessing -> [2] glove_detection                  +-> [5] output -> app
+camera -> [1] preprocessing -> [2] hand_detection                   +-> [5] output -> app
              clean image         where are the |                    |    one result   game, sound
                                  hands?        +-> [4] left_hand ---+
                                                     tilt, height?
@@ -22,7 +22,7 @@ camera -> [1] preprocessing -> [2] glove_detection                  +-> [5] outp
 | Stage | Question it answers | In → out |
 | --- | --- | --- |
 | [1] preprocessing | What does the camera see? | camera → clean image |
-| [2] glove_detection | Where is each hand? | image → one mask per hand, or "missing" |
+| [2] hand_detection | Where is each hand? | image → one mask and one box per hand, or "missing" |
 | [3] right_hand | Which pose is it holding? | right-hand mask + image → pose and confidence |
 | [4] left_hand | How tilted and how high is it? | left-hand mask → LOW / MIDDLE / HIGH and loudness |
 | [5] output | What should the game know? | results of stages 2–4 → one set of results for the app |
@@ -38,7 +38,7 @@ A **mask** is a black-and-white image that marks which pixels belong to the hand
 
 ### Rules for every stage
 
-- **It works for anyone wearing the gloves, in ordinary indoor scenes.** The player never trains the system. The goal is no calibration at all; a short one is acceptable only as a fallback.
+- **It works for anyone, with bare hands, in ordinary indoor scenes.** The player never trains the system. Room light changes the skin color too much for one fixed range, so a [short calibration](#calibration) before playing is allowed. The pipeline must still run without it.
 - **It is tested on people and rooms that weren't used to build it.** Otherwise we only show that it works on us.
 - **It uses mostly course algorithms.** Any syllabus subject may be used, including lectures not given yet. Anything outside the syllabus is marked "not taught" in the stage's plan.
 
@@ -54,7 +54,7 @@ The stages are pipeline [groups](../000%20-%20Infrastructure/pipeline.md#groups)
 - Capture the picture and mirror it, so the right hand appears on the right.
 - Reduce noise without blurring the fingers away.
 
-**Intuition.** Noise makes neighboring pixels of the same glove look different. Cleaning once, at the start, helps every later stage.
+**Intuition.** Noise makes neighboring pixels of the same hand look different. Cleaning once, at the start, helps every later stage.
 
 **It works when** both hands and the gaps between open fingers are still sharp, and still areas of the picture don't flicker.
 
@@ -68,22 +68,61 @@ The stages are pipeline [groups](../000%20-%20Infrastructure/pipeline.md#groups)
 
 Stage [2] reads `steady.image`.
 
-### [2] glove_detection
+### [2] hand_detection
 
-**Problem.** Find the gloves in a full room, and know which one is the right hand.
+**Problem.** Find the player's bare hands in a full room, and know which one is the right hand.
 
 **What must be done**
-- Decide for every pixel whether it is glove or not.
-- Clean the result: remove small false spots and fill small holes.
-- Group the pixels into separate hands, and ignore anything too small to be a hand.
-- Give each hand its role by the half of the image it is in, and report when both gloves are in the same half.
-- Report clearly when a hand is missing.
+- Give one mask and one box per hand, without the arm, or report clearly that the hand is missing.
+- Don't take the face, neck, arms or furniture for a hand.
+- Give each hand its role by the half of the image it is in, and report when both hands are in the same half.
+- Work for new people, skin tones and rooms, without training by the player.
 
-**Intuition.** The gloves were chosen because their blue is rare indoors. They also hide skin color and end at the wrist, so the arm isn't part of the shape. After this stage the room no longer matters: what is left is the shape of a hand.
+**Intuition.** Skin color finds everything that *could* be a hand, but a face has the same color. So color only proposes places, and shape decides. After this stage the room no longer matters: what is left is the shape of a hand.
 
-**It works when** both hands are found in people and rooms that weren't used to build it, without calibration.
+**It works when** both hands are found in people and rooms that weren't used to build it, after at most a short [calibration](#calibration), with long and short sleeves and with the face in view.
 
-**Open question: how to stay reliable in different light?** This is the main scene risk, because every later stage depends on the mask.
+**Blocks** ([2.1]–[2.3] are built and work live in our room; [2.4] is trained but [not good enough yet](blocks/07-hand_check.md#results); [2.5] is built, but not checked live yet; [2.6] is planned)
+
+```
+[2.1] skin -> [2.2] clean -> [2.3] candidates -> [2.4] hand_check -> [2.5] roles -> [2.6] hand_mask
+```
+
+| Block | What it does | Input | Output |
+| --- | --- | --- | --- |
+| [[2.1] skin](blocks/04-skin.md) | Mark skin-colored pixels (HSV, one hue range per hand) | color image | mask: white = skin color |
+| [[2.2] clean](blocks/05-clean.md) | Remove specks, holes and tiny regions | skin mask | solid mask |
+| [[2.3] candidates](blocks/06-candidates.md) | Propose places that are as wide as a palm | solid mask | up to 10 places: palm center, palm radius, box |
+| [[2.4] hand_check](blocks/07-hand_check.md) | Keep only real hands, by shape (HOG + linear SVM). **The only trained block** | color image, places | the hands, each with a score |
+| [[2.5] roles](blocks/08-roles.md) | Right or left, found or missing, kept steady over time. Ignores the middle, where the face is | color image, the hands | one right hand and one left hand, or none |
+| [[2.6] hand_mask](blocks/09-hand_mask.md) | Cut off the arm at the wrist | solid mask, right and left hand | right mask, left mask, tight boxes, outlines, wrists |
+
+Stages [3] and [4] read `hand_mask.right` and `hand_mask.left`.
+
+**Example.** A player in a T-shirt raises both hands. [2.1] marks the face, the neck, both arms and a wooden shelf. [2.2] removes the specks. [2.3] proposes 6 places. [2.4] keeps 2 of them. [2.5] names them right and left. [2.6] cuts off the arms.
+
+**Three ways to find the hands were compared**
+
+| Option | For | Against |
+| --- | --- | --- |
+| **Color first (chosen)** | Only a few places to check, so few false hands; every step is easy to see and tune | Fails when a hand touches the face or something skin-colored |
+| Boxes first: slide a window over the whole image and classify each position (closest to YOLO) | Finding doesn't depend on color | Thousands of windows, so more false hands and more training data |
+| Windows only where there is skin | Between the two | More work than color first |
+
+YOLO proposes and classifies boxes inside one neural network, which isn't allowed here. We do the same two jobs in two classical steps: [2.3] proposes and [2.4] classifies. If color proves too weak, only [2.3] is replaced by a sliding window.
+
+**Training.** Only [2.4] is trained, once, by the team: see [how to train it](blocks/07-hand_check.md#training). The skin range of [2.1] is tuned by hand. Its fallback, a learned color table, [has its own recipe](blocks/04-skin.md#training-fallback-only).
+
+**Limits**
+- Hands must be held beside the face, not in front of it. A hand that overlaps the face may be reported as missing.
+- A hand touching a wooden or beige background may be lost.
+
+**If it fails**
+
+| Problem | Next step |
+| --- | --- |
+| No hue range suits everyone, or the light changes too much | The [calibration](#calibration), then the learned color table |
+| Bare hands fail the live test | Plan B, blue gloves: [2.1] gets a blue range, and [2.4] is retrained or switched off. The other blocks stay |
 
 ### [3] right_hand
 
@@ -128,17 +167,42 @@ Stage [2] reads `steady.image`.
 - Keep the last LOW / MIDDLE / HIGH and loudness while the left hand is missing. Before it is first seen, use MIDDLE and medium loudness.
 - Draw the results on the camera view, so the pipeline can be checked without the game.
 
-**Intuition.** With one fixed "socket" between the pipeline and the game, any stage can be replaced later (for example, bare hands instead of gloves) without changing the game.
+**Intuition.** With one fixed "socket" between the pipeline and the game, any stage can be replaced later (for example, telling left from right without zones) without changing the game.
 
 **It works when** the game can be built and run using only this stage's results.
 
-**Open question:** how does the game start the fallback calibration? Today an app has no direct way to change pipeline settings.
+**Open question:** how does the game start the [calibration](#calibration) and then switch to this pipeline? For now they are run separately, by hand.
+
+## Calibration
+
+The light in the room changes the color of skin, and can give the two hands different tones. The separate pipeline `air_synth_calibration` finds the color range of each hand, and saves it for [2.1] skin.
+
+```
+[1] preprocessing (the same as above) -> [2.1] palm_samples -> [2.2] skin_fit -> configs/calibration/air_synth.yaml
+```
+
+| Block | What it does |
+| --- | --- |
+| [[2.1] palm_samples](blocks/10-palm_samples.md) | Read the colors inside two circles, where the player holds the palms |
+| [[2.2] skin_fit](blocks/11-skin_fit.md) | START button, 5 s timer, 3 s of collecting; then find, check and save a range for each hand |
+
+```powershell
+python main.py --pipeline air_synth_calibration        # press START; close the window when it says "Saved"
+python main.py --pipeline air_synth                    # uses the saved ranges
+python main.py --pipeline air_synth --no-calibration   # ignores them, to compare
+```
+
+- Stand about 1.5 m away, so that the hands fit the outlines.
+- Calibrate before a session, and again when the light changes.
+- Without a calibration, or for a hand that failed, [2.1] uses its default range.
+- It doesn't help [2.4] to reject faces: that is about shape, not color.
+- Later the game will start it by itself.
 
 ### Where each requirement is handled
 
 | Requirement | Handled in |
 | --- | --- |
-| [FR-1](../001%20-%20System%20Requirements/README.md#stage-1) Detect the gloves | [2] |
+| [FR-1](../001%20-%20System%20Requirements/README.md#stage-1) Detect the hands | [2] |
 | FR-2 Right or left by zone, warn when both are in one | [2] |
 | FR-3 Classify the right-hand pose | [3] |
 | FR-4 Measure the left hand's tilt and height | [4] |
@@ -181,7 +245,18 @@ The **app** owns the music: note names, holding an unclear note briefly, fades, 
 
 A filter that makes no visible difference when switched off (`median.ksize` = 1, `steady.alpha` = 1) is removed.
 
-> TODO: stages [2]–[5], filled in by their stage plans.
+**[2] hand_detection** (steps 1–3 can be done now, the rest once built). Stand about 1.5 m from the camera: the pixel sizes in [2.2], [2.3], [2.5] and the calibration are made for that distance. Tune in the order of the blocks, since each one depends on the one before:
+
+| Step | Watch | Good when | If not |
+| --- | --- | --- | --- |
+| 1 | `skin.image` | Both hands are almost completely white, for several people | [Calibrate](#calibration) again, then adjust the `hue`, `sat` and `val` values of that hand's half |
+| 2 | `clean.image` | The hands are solid, and spread fingers are apart | Raise `clean.close_ksize` for holes, lower it if fingers merge; raise `open_ksize` for specks |
+| 3 | `candidates.image` | There is always a circle on each palm. Others are fine | Go back to steps 1–2, or widen `candidates.min_radius` and `max_radius` |
+| 4 | `hand_check.count` | 2 with both hands up, 0 with only the face | Adjust `hand_check.threshold`, or retrain |
+| 5 | `roles.image` | LEFT and RIGHT are steady on the correct hands. A lowered hand's box disappears and doesn't jump to the face | Raise `roles.middle_gap` for the face, lower `enter_score` for a hand that isn't found, raise `hold_s` for flicker |
+| 6 | `hand_mask.right`, `hand_mask.left` | A whole hand without the arm, also when tilted | Adjust `hand_mask.wrist_scale` |
+
+> TODO: stages [3]–[5], filled in by their stage plans.
 
 ## Course-material mapping
 
@@ -191,7 +266,18 @@ A filter that makes no visible difference when switched off (`median.ksize` = 1,
 | [1.3] steady | Running average over time | Temporal averaging (spatial filtering lecture) |
 | [1.3] steady | Difference between frames, threshold | Video and motion |
 | [1.3] steady | Growing the moving area (dilation) | Morphology |
+| [2.1] skin | HSV, hue threshold | Color; isolating a hand by hue (Class3 p. 26–28, Class10 p. 13–14) |
+| [2.1] skin, fallback | Color histograms with Bayes' rule | Classification (Class10 p. 34, 60–64) |
+| [2.2] clean | Opening, closing, connected regions | Morphology (syllabus, not lectured yet) |
+| [2.3] candidates | Distance transform | Morphology (syllabus, not lectured yet) |
+| [2.4] hand_check | HOG | Descriptors (Class8 p. 72–74) |
+| [2.4] hand_check | Linear SVM | Classification (Class10 p. 42–46) |
+| [2.4] hand_check | Cross-validation, for training | Classification (Class10 p. 9) |
+| [2.5] roles | Two limits (hysteresis), applied over time | The idea is from Canny (Class7 p. 15, 20) |
+| [2.6] hand_mask | Wrist = widest crossing of a circle around the palm | **Not taught**: our own geometric rule, needed because the arm has the color of the hand |
 
-Nothing in stage [1] is outside the syllabus.
+Nothing in stage [1] is outside the syllabus. In stage [2] only the wrist rule is.
 
-> TODO: stages [2]–[5], filled in by their stage plans.
+The [lecturer's remarks](../../course-lectures/finger-counting-remarks-from-lectures.md) are used as follows: HSV and threshold in [2.1], gradients and their histograms in [2.4], cross-validation in its training. Counting fingers and rotating by the dominant direction belong to stage [3].
+
+> TODO: stages [3]–[5], filled in by their stage plans.

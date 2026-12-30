@@ -12,11 +12,13 @@ This document says **what** the system must do and how it looks and sounds to th
 
 | Stage | Contents |
 | --- | --- |
-| **1** (MVP) | Two blue gloves, one zone per hand, free play |
+| **1** (MVP) | Bare hands, one zone per hand, free play |
 | **2** | Gesture menu, tutorial, song game with falling notes, score |
-| **Advanced** | The algorithm detects which hand is left or right, so zones are no longer needed. Bare hands instead of gloves |
+| **Advanced** | The algorithm detects which hand is left or right, so zones are no longer needed |
 
-Advanced work starts only after gloves work. It doesn't depend on stage 2.
+Advanced work starts only after stage 1 works. It doesn't depend on stage 2.
+
+**Plan B:** if bare hands fail the live test, the player wears two plain blue gloves. Only the hand detection changes, and the rest stays the same.
 
 ### Music terms
 
@@ -55,7 +57,9 @@ One camera faces the player, and the view is mirrored, so the right hand appears
                    center line
 ```
 
-- **Stage 1:** each hand has its own zone, and the zone decides the hand's role. Both gloves are the same blue, so color can't tell them apart. If both gloves are in one zone, the screen asks the player to separate them.
+- **Stage 1:** each hand has its own zone, and the zone decides the hand's role. Both hands have the same color, so color can't tell them apart. If both hands are in one zone, the screen asks the player to separate them.
+- **Distance:** the player stands about **1.5 m** from the camera. Roughly 1–2.3 m should work; closer than about 1 m isn't supported.
+- **Hands are held beside the face,** not in front of it: a hand and a face have the same color. A hand in front of the face may be reported as missing.
 - **Advanced:** the algorithm identifies left and right from the hand itself (e.g. thumb side, tracking over time, a classical classifier). Hands may then move anywhere and cross. The pipeline still publishes "right hand" and "left hand", so the game doesn't change.
 
 ### Gesture vocabulary (what hands and fingers mean)
@@ -153,7 +157,7 @@ The player must always know what the system sees.
 | Note, octave or loudness changes | Smooth transition with no click | 1 |
 | Fist, right hand lost, or pose unclear for too long | The note fades out quickly | 1 |
 | Left hand lost | No change | 1 |
-| Calibration: glove captured / failed | Short chime / soft low tone, always with text | 1 |
+| Calibration: hand captured / failed | Short chime / soft low tone, always with text | 1 |
 | Mute key | Everything is silent, with a mute icon on screen | 1 |
 | Menu: swipe / hold / selected | Soft tick / quiet rising tone / short chime. Hands don't play notes in the menu | 2 |
 | Tutorial step | The target note plays as an example, then the player copies it. Chime on success | 2 |
@@ -173,21 +177,23 @@ The player must always know what the system sees.
 
 #### Ready check and calibration
 
-**Calibration is not required.** The app starts with the saved calibration, or with default blue settings if there is none. What always runs is a **ready check** of a few seconds: "Show both gloves".
+**The color calibration runs before playing and never blocks the game.** Light changes the skin color, so the app measures each hand first. If that fails, or there is no saved calibration, the default skin-color settings are used. What always runs is a **ready check** of a few seconds: "Show both hands".
+
+For now the calibration is a separate program, started by hand ([how](../003%20-%20Game/README.md#setup--calibration)). How the game starts it by itself is decided when the game is built.
 
 | When | What happens |
 | --- | --- |
-| Start, both gloves found | Continue straight away, no calibration |
-| Start, a glove isn't found within about 5 s | Calibration is offered |
+| Start, both hands found | Continue straight away |
+| Start, a hand isn't found within about 5 s | Calibration is offered |
 | Recalibrate key, outside a song | Calibration runs, e.g. after the light changes |
 | During a song | Calibration never interrupts; only the "Show your hand" hint appears |
 
-Calibration takes about 10 s:
-1. **Color:** the player puts both gloves inside two drawn outlines. The app samples the glove color and sets the color range. A check mark appears for each glove.
+The parts of the calibration:
+1. **Color:** the player presses START, has 5 s to step back to about 1.5 m, and holds both hands inside two drawn outlines for 3 s. The outlines also show the right distance: the hands should fit them. The app sets a color range for each hand. A check mark or a cross appears for each hand.
 2. **Left-hand range (optional):** the player holds the hand upright, then at a comfortable low and high position. This sets the neutral tilt and the quiet and loud heights.
-3. **Confirm:** the detected hands are shown, and the player accepts or retries. The result is saved for the next run.
+3. **Confirm:** the result is saved by itself, and the player can try again.
 
-If it fails, the previous settings stay and a hint is shown (add light, remove blue objects).
+If a hand fails, it uses the default settings, never an old calibration, and a hint is shown (add light, another background).
 
 #### Tutorial (stage 2)
 
@@ -226,14 +232,14 @@ The exact keys are set in [003 – Game](../003%20-%20Game/README.md#keyboard). 
 
 | ID | Requirement |
 | --- | --- |
-| FR-1 | Detect up to two blue gloves in the camera image |
-| FR-2 | Assign the right or left role by zone, and warn when both gloves are in one zone |
+| FR-1 | Detect up to two bare hands in the camera image, with any sleeve length, and ignore the face and arms |
+| FR-2 | Assign the right or left role by zone, and warn when both hands are in one zone |
 | FR-3 | Classify the right hand as one of the 7 note poses, a fist, or unclear |
 | FR-4 | Measure the left hand's tilt and height |
 | FR-5 | Turn the pose into a note, the tilt into LOW / MIDDLE / HIGH and the height into loudness |
 | FR-6 | Play the note for as long as the pose is held, and go silent on a fist or a missing right hand |
 | FR-7 | Handle missing hands and unclear poses as described in [Gesture vocabulary](#gesture-vocabulary-what-hands-and-fingers-mean) |
-| FR-8 | Run the ready check at start, and offer calibration when a glove isn't found or on request. Save the result |
+| FR-8 | Run the ready check at start, and offer calibration when a hand isn't found or on request. Save the result |
 | FR-9 | Show the free-play screen with the hand overlays, the pose legend and the current note |
 | FR-10 | Show every hand state listed in [Feedback](#feedback) that applies to free play |
 | FR-11 | Play the stage 1 sounds in [Sound UX](#sound-ux), and support mute |
@@ -257,9 +263,9 @@ The exact keys are set in [003 – Game](../003%20-%20Game/README.md#keyboard). 
 | ID | Requirement |
 | --- | --- |
 | FR-21 | Tell the left hand from the right without zones, also when they cross |
-| FR-22 | Detect bare hands without gloves |
+| FR-22 | Moved to stage 1: bare hands are now part of FR-1 |
 
-FR-21 and FR-22 keep the same pipeline outputs, so the game doesn't change.
+FR-21 keeps the same pipeline outputs, so the game doesn't change.
 
 ## Non-functional requirements
 
@@ -275,14 +281,15 @@ The rule is **"good enough to play"**, not a fixed frame rate. The numbers are g
 - **NFR-5 Tuning:** detection and mapping parameters can be changed live in debug mode.
 - **NFR-6 Testing:** the vision part can be tested from recordings, without a camera.
 - **NFR-7 Ease of use:** a non-musician plays a correct note within about 1 minute, using only what is on screen.
-- **NFR-8 Any player, any room:** it works for anyone wearing the gloves, in the conditions of [Environment & hardware](#environment--hardware). The player never records examples or trains the system. Calibration is only a fallback.
+- **NFR-8 Any player, any room:** it works for anyone, with bare hands and any skin tone, in the conditions of [Environment & hardware](#environment--hardware). The player never records examples or trains the system. A short calibration of the color of their hands is allowed.
 
 ## Environment & hardware
 
 - One PC webcam facing the player, with both hands in view.
-- Two plain blue gloves (stages 1 and 2).
+- Bare hands, with long or short sleeves. No gloves (except in plan B).
 - Even indoor lighting, with no strong light behind the player.
-- No other blue objects in view and no blue clothes.
+- No large skin-colored areas behind the hands (wood, beige walls), and no skin-colored clothes.
+- Only the player's hands are in view.
 - Speakers or headphones.
 
 ## Dependencies
@@ -310,6 +317,7 @@ The rule is **"good enough to play"**, not a fixed frame rate. The numbers are g
 - [ ] A simple melody can be played comfortably.
 - [ ] A non-musician plays a correct note within about 1 minute without help.
 - [ ] It works for a person and a room that weren't used to build it, with no training.
+- [ ] It works with long and with short sleeves, with the face in view.
 
 **Stage 2**
 - [ ] A song can be chosen with gestures only.
@@ -318,7 +326,6 @@ The rule is **"good enough to play"**, not a fixed frame rate. The numbers are g
 
 **Advanced**
 - [ ] Notes and loudness stay correct when the hands cross.
-- [ ] The stage 1 criteria pass without gloves.
 
 ---
 

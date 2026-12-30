@@ -20,7 +20,7 @@ Every step is tested live with the webcam. Recording test clips is not planned f
 | Step | What | Done when | Owner |
 | --- | --- | --- | --- |
 | 1 | Agree on the stages and on [what the app receives](002%20-%20Algo%20Pipeline/architecture_overview.md#interface-to-the-app) | The overview is approved by the team | All |
-| 2 | [1] preprocessing and [2] glove_detection | Live, both hands are found in at least two rooms or lights, without calibration | Guy |
+| 2 | [1] preprocessing and [2] hand_detection (bare hands). Includes [training](002%20-%20Algo%20Pipeline/blocks/07-hand_check.md#training) the hand classifier | Live, both hands are found in at least two rooms or lights, after at most the short [calibration](002%20-%20Algo%20Pipeline/architecture_overview.md#calibration), with long and short sleeves | Guy |
 | 3 | [4] left_hand | Live, LOW / MIDDLE / HIGH are correct, and the loudness is steady | Tomer |
 | 4 | [3] right_hand | Live, someone who didn't help build it shows each pose several times, and about 90% are correct ([NFR-3](001%20-%20System%20Requirements/README.md#non-functional-requirements)) | Shelly |
 | 5 | [5] output, and connecting the app | A simple melody can be played live. Frame rate and delay are measured | All; Stav for the app |
@@ -35,7 +35,8 @@ Every step is tested live with the webcam. Recording test clips is not planned f
 
 | Risk | Checked in | If it fails |
 | --- | --- | --- |
-| Gloves aren't found in a different room or light | Step 2 | Offer the short calibration as a fallback |
+| Hands aren't found for some people, rooms or lights | Step 2 | Use the short [calibration](002%20-%20Algo%20Pipeline/architecture_overview.md#calibration) (built, to be checked live), then the [learned color table](002%20-%20Algo%20Pipeline/blocks/04-skin.md#training-fallback-only) |
+| Bare hands don't work well enough | End of step 2 | Plan B: blue gloves. Only [2.1] and [2.4] change |
 | Poses aren't recognized for new people | Step 4 | Use examples from more people, then require gaps between the fingers. Never train on the player |
 | Gesture to sound feels slow | Step 5 | Shorten the smoothing, then process a smaller image |
 

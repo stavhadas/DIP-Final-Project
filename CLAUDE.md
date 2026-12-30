@@ -14,18 +14,20 @@ Course constraints:
 **The chosen project is Air Synth**, a webcam instrument played in the air. `docs/001 - System Requirements/README.md` is the source of truth for its specs. In short:
 - **Right hand = note:** 1–5 fingers = Do Re Mi Fa Sol, "L" = La, "shaka" = Ti, fist = silence. The note sounds while the pose is held.
 - **Left hand = pitch and intensity:** tilt = octave (LOW / MIDDLE / HIGH), height = loudness.
-- **Stage 1 (MVP):** two blue gloves, one zone per hand (the image half decides left/right), free play.
+- **Stage 1 (MVP):** bare hands (any sleeves, held beside the face), one zone per hand (the image half decides left/right), free play.
 - **Stage 2:** gesture menu (swipe / hold), skippable tutorial, Guitar Hero-style song game with a score. Songs are made of notes, not chords.
-- **Advanced:** left/right detection without zones, and no gloves. The pipeline outputs stay the same, so the game doesn't change.
+- **Plan B:** blue gloves, only if bare hands fail the live test.
+- **Advanced:** left/right detection without zones. The pipeline outputs stay the same, so the game doesn't change.
 - **The player is not a musician:** use Do Re Mi names everywhere (UI, docs, song files) and plain words on screen (never "octave"). Each note keeps the same color + name + pose icon. The camera view fills the screen, with everything overlaid.
 - **Performance is "good enough to play":** about 30 fps is a target, not a must.
 
 `pipelines/example.py` and `apps/example.py` stay as framework examples (blob tracking). The user tunes the example's `frequency_hz` by hand, so don't change it.
 
-`pipelines/air_synth.py` is the real pipeline, built one group at a time. The planned groups are preprocessing → glove_detection → right_hand / left_hand → output. See the architecture overview for which are built. Until the Air Synth app exists, plain `main.py` still starts the example, so run it with `--pipeline air_synth`.
+`pipelines/air_synth.py` is the real pipeline, built one group at a time. The planned groups are preprocessing → hand_detection → right_hand / left_hand → output. See the architecture overview for which are built. Until the Air Synth app exists, plain `main.py` still starts the example, so run it with `--pipeline air_synth`.
 
 Rules for every Air Synth stage:
-- It must work for new people and rooms. The player never trains the system, and calibration is only a fallback.
+- The player stands about 1.5 m from the camera (palm radius about 15 px at 640×480). Pixel-size params are made for that distance.
+- It must work for new people and rooms. The player never trains the system. A short color calibration before playing is allowed, and the pipeline must also run without it.
 - Choose its algorithms from the course material (see below).
 - Check and tune it live with the webcam. The preliminary report's images are illustrations, not test or tuning data.
 
@@ -76,6 +78,7 @@ Use **virtualenv (`python -m venv .venv`), not uv**. This is Windows, Python 3.1
 .\.venv\Scripts\python.exe -m pytest tests/test_core.py::test_name      # single test
 .\.venv\Scripts\python.exe main.py                                      # default app (apps.DEFAULT_APP) on its pipeline, webcam
 .\.venv\Scripts\python.exe main.py --pipeline air_synth                 # the Air Synth pipeline, no app
+.\.venv\Scripts\python.exe main.py --pipeline air_synth_calibration     # skin color calibration (START button); saves configs/calibration/air_synth.yaml
 .\.venv\Scripts\python.exe main.py --source synthetic                   # no camera (moving ball, exports cam.truth)
 .\.venv\Scripts\python.exe main.py --headless --source synthetic --frames 200   # per-stage timing table
 .\.venv\Scripts\python.exe main.py --list                               # registered pipelines and apps
@@ -85,9 +88,12 @@ Use **virtualenv (`python -m venv .venv`), not uv**. This is Windows, Python 3.1
 - `--app NAME` (default `apps.DEFAULT_APP`; `none` = pipeline only)
 - `--pipeline NAME` (default: the app's `pipeline`; given alone, it runs that pipeline with no app)
 - `--source` (`camera`, `camera:N`, `synthetic`, a video or image file, or an image folder; a bare index like `1` is rejected)
-- `--mode debug|prod`
+- `--mode debug|prod` (default: the pipeline's `start_mode`, usually debug)
+- `--no-calibration` (ignore `configs/calibration/<pipeline>.yaml`)
 - `--config` (default `configs/<pipeline>.yaml`)
 - `--preset`
+
+Training the hand / not hand classifier of [2.4] (`training/hand_check/README.md`): `python -m training.hand_check.download`, `.make_dataset`, `.train`, `.test`. Photos and the dataset go to `data/` (ignored by git; they show real people). Retrain when [1.2], [2.1]–[2.3] or `dip/blocks/hog.py` change. Run `.test` only once, on a final model, and never tune on it.
 
 There is no linter configured. Tests need no camera or display.
 
@@ -124,6 +130,7 @@ Text renders as boxes offscreen. See `docs/000 - Infrastructure/testing.md`. Put
 - `ConfigStore` (`dip/config/store.py`) holds the sections `pipeline` plus one per stage. GUI edits are *pending* and get applied atomically between frames (`ParamSet._swap`). Blocks read `self.p.x`.
 - Configs and presets are YAML. Load tolerates unknown or missing keys and reports them as warnings.
 - Values in `configs/<pipeline>.yaml` override the ones in code, so changing a param in a block or pipeline has no effect while the YAML sets it.
+- Calibrated values (`configs/calibration/<pipeline>.yaml`, `ConfigStore.apply_layer`) go on top of both. Saving the config doesn't include them.
 
 **Measurements:**
 - `ctx.measure(name, value)` publishes typed measurements (`dip/core/measurements.py`). Each type can:

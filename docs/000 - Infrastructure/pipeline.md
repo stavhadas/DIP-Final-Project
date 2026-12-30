@@ -89,6 +89,8 @@ def build(source=None):
   Stages can be added in any order.
 - `set_display("stage.port")` picks the output shown in prod mode. The default
   is the first output of the last stage.
+- `p.start_mode = "prod"` makes `main.py` open the pipeline in prod mode instead of
+  debug. `--mode` always wins.
 - `validate()`, called automatically:
   - every required input is connected
   - every reference points to an existing stage and output
@@ -210,8 +212,15 @@ in the status bar and the prod view).
 | `Threshold` | image → image | binary / otsu / adaptive; measures `threshold` |
 | `ColorMask` | image → image, hsv | HSV ranges, `hue_wrap` for red; measures `coverage` |
 | `Morphology` | image → image | open/close/erode/dilate/… |
+| `CleanMask` | mask → image | opening, closing, then deletes regions under `min_area`; measures `regions` |
 | `Resize` | image → image | scale, interpolation |
 | `Delay` | image → image | busy-waits `ms`, for testing timing |
+| `HandSkin` | image → image, hsv | skin color mask with one HSV range for each half of the picture; hue may pass through 0; measures `coverage` |
+| `PalmCandidates` | mask (+draw_on) → candidates, image, boxes, distance | up to `max_count` palm-sized places (radius `min_radius` to `max_radius`) (`HandCandidate`: center, radius, box, score), from the peaks of the distance transform; measures `count`, `centers` |
+| `HandCheck` | image, candidates → hands, image, cuts | hand / not hand with HOG + linear SVM; needs `models/hand_check.npz`; measures `count`, `best_score` |
+| `HandRoles` | image, hands → right, left, image | the best hand in each half of the picture, or `None`; ignores the middle and has a short memory; measures `right_found`, `left_found`, `both_in_one_zone`, `right_box`, `left_box` |
+| `PalmSamples` | image → left, right, circles, image | HSV pixels inside two fixed circles |
+| `SkinFit` | image, left, right, circles → image, result | START button, timer, then finds and saves the skin range of each hand; measures `progress`, `left_ok`, `right_ok` |
 | `LargestContour` | mask (+draw_on) → image | measures found, count, area, centroid, bbox, contour |
 
 `make_source(spec)` turns a CLI string into a source: `camera`, `camera:1`,
