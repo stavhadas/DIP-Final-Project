@@ -3,6 +3,7 @@
     python main.py                                  # default app (apps.DEFAULT_APP) on its pipeline
     python main.py --app blob_trail                 # another app (on its own pipeline)
     python main.py --pipeline example               # a pipeline alone, no app
+    python main.py --pipeline air_synth_calibration   # skin color calibration, with a START button
     python main.py --mode prod                      # final output only
     python main.py --source synthetic               # no camera needed
     python main.py --source clip.mp4 --preset presets/default.yaml
@@ -18,6 +19,7 @@ ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
 
 from dip.config import ConfigStore            # noqa: E402
+from dip.config.calibration import apply_calibration, calibration_path  # noqa: E402
 from dip.core.app_runner import AppRunner     # noqa: E402
 from dip.core.registry import APPS, PIPELINES, discover  # noqa: E402
 from dip.core.runner import PipelineRunner    # noqa: E402
@@ -33,8 +35,11 @@ def parse_args(argv=None):
                     help="registered pipeline (default: the app's pipeline)")
     ap.add_argument("--source", default=None,
                     help="camera | camera:N | synthetic | video file | image file/folder")
-    ap.add_argument("--mode", choices=["debug", "prod"], default="debug")
+    ap.add_argument("--mode", choices=["debug", "prod"], default=None,
+                    help="view to open (default: the pipeline's own, usually debug)")
     ap.add_argument("--config", default=None, help="config YAML (default: configs/<pipeline>.yaml)")
+    ap.add_argument("--no-calibration", action="store_true",
+                    help="ignore configs/calibration/<pipeline>.yaml")
     ap.add_argument("--preset", default=None, help="GUI preset YAML (default: last used)")
     ap.add_argument("--headless", action="store_true", help="no GUI; run --frames and print timing")
     ap.add_argument("--frames", type=int, default=200)
@@ -152,6 +157,9 @@ def main() -> int:
             print(f"[config] {w}")
     else:
         store.path = config      # "Save" will create it
+    if not args.no_calibration:
+        for line in apply_calibration(store, calibration_path(pipeline_name)):
+            print(f"[calibration] {line}")
     runner = PipelineRunner(pipeline, store)
     app_runner = AppRunner(app, runner) if app is not None else None
 
@@ -177,7 +185,7 @@ def main() -> int:
     qt_app = QApplication(sys.argv)
     theme.apply_dark_theme(qt_app)
     pg.setConfigOptions(antialias=True, background=theme.SURFACE, foreground=theme.TEXT_2)
-    win = MainWindow(runner, pipeline_name, args.mode, args.preset, app_runner=app_runner)
+    win = MainWindow(runner, pipeline_name, args.mode or pipeline.start_mode, args.preset, app_runner=app_runner)
     runner.start()
     if app_runner:
         app_runner.start()

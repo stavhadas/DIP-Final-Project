@@ -15,6 +15,7 @@ Besides changing the image, a block can **export measurements** with
 | `Point(x, y, radius=6, label="")` | `x`, `y` | circle + cross (+ text) | `(320.1, 240.5)` |
 | `Points(points Nx2)` | `count` | dots | `n=7` |
 | `Circle(x, y, r, label="")` | `x`, `y`, `r` | circle + center | `r=30.0 @ (x, y)` |
+| `Circles(circles Nx3)` | `count` | circles with a center dot (each row is x, y, radius) | `n=7` |
 | `BBox(x, y, w, h, label="")` | `x`, `y`, `w`, `h` | rectangle (+ text) | `120×80 @ (10, 20)` |
 | `Line(x1, y1, x2, y2)` | `length`, `angle` | line | `len 45.2, 30.0°` |
 | `Contour(points)` | `area`, `perimeter` | contour | `area 1234` |

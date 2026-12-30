@@ -132,6 +132,22 @@ class Circle(Measurement):
 
 
 @dataclass
+class Circles(Measurement):
+    circles: np.ndarray  # (N, 3): x, y, radius
+    overlay = True
+
+    def channels(self):
+        return {"count": float(len(self.circles))}
+
+    def label_text(self):
+        return f"n={len(self.circles)}"
+
+    def draw(self, img, color):
+        for x, y, r in np.asarray(self.circles).reshape(-1, 3):
+            Circle(x, y, r).draw(img, color)
+
+
+@dataclass
 class BBox(Measurement):
     x: float
     y: float

@@ -5,3 +5,5 @@ __pycache__/
 recordings/
 *.csv
 .claude/settings.local.json
+data/
+configs/calibration/

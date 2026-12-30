@@ -91,6 +91,7 @@ class Pipeline:
         self.name = name
         self.readonly_outputs = readonly_outputs
         self.settings = PipelineSettings(**settings)
+        self.start_mode = "debug"                  # view that main.py opens: "debug" or "prod"
         self.nodes: dict[str, Node] = {}
         self.display: tuple[str, str] | None = None
         self._order: list[str] | None = None

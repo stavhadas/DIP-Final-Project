@@ -84,6 +84,20 @@ not break saved configs. If you run a pipeline with a different source type
 params produce warnings and are otherwise harmless. Keep a separate file and
 pass it with `--config`.
 
+## Calibration files
+
+A calibration pipeline can measure values for another pipeline. They are kept in
+`configs/calibration/<pipeline>.yaml` (not in git), which looks like a config
+file with an extra `info` section (`dip/config/calibration.py`).
+
+`main.py` puts them on top of the normal values: code → `configs/<pipeline>.yaml`
+→ calibration. `--no-calibration` skips this. A missing or broken file leaves the
+normal values.
+
+`ConfigStore.apply_layer(data)` does the work. The GUI shows the calibrated
+values, but `save()` writes the *normal* value of each one, unless it was changed
+afterwards. `revert()` puts the calibrated values back. `load()` drops them.
+
 ## In the GUI
 
 The **Config** dock shows one collapsible section per stage, in run order with

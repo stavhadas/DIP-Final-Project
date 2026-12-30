@@ -37,6 +37,8 @@ class ConfigStore:
         self._lock = threading.Lock()
         self._pending: dict[str, dict[str, Any]] = {}
         self._listeners: list[Callable[[], None]] = []
+        self._layer: dict[tuple[str, str], tuple[Any, Any]] = {}   # calibrated: (normal, calibrated)
+        self._layer_data: dict = {}
         self.path: Path | None = None
         self._saved = self.to_dict()
 
@@ -117,10 +119,19 @@ class ConfigStore:
         defaults; unknown/invalid entries are skipped. Returns warnings."""
         path = Path(path)
         data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-        warnings: list[str] = []
         if not isinstance(data, dict):
             raise ValueError(f"{path}: top level must be a mapping")
         self.reset_defaults(notify=False)
+        self._layer, self._layer_data = {}, {}
+        warnings = self._set_all(data)
+        self.path = path
+        self._saved = self.to_dict()
+        self._notify()
+        return warnings
+
+    def _set_all(self, data: dict) -> list[str]:
+        """Queue all the values of a loaded file; returns warnings."""
+        warnings: list[str] = []
         for section, vals in data.items():
             if section not in self._sections:
                 warnings.append(f"unknown section '{section}' ignored")
@@ -137,7 +148,18 @@ class ConfigStore:
                     self.set(section, name, v)
                 except ValueError as e:
                     warnings.append(f"{section}.{name}: {e}")
-        self.path = path
+        return warnings
+
+    def apply_layer(self, data: dict) -> list[str]:
+        """Put values (e.g. a calibration) on top of the normal ones, without making
+        them part of the config: ``save`` writes the normal value of each, unless
+        it was changed afterwards. Call it right after loading."""
+        before = {s: self.values(s) for s in self._sections}
+        warnings = self._set_all(data)
+        self._layer_data = data
+        self._layer = {(s, k): (before[s][k], self.get(s, k))
+                       for s, vals in data.items() if s in self._sections and isinstance(vals, dict)
+                       for k in vals if k in before[s]}
         self._saved = self.to_dict()
         self._notify()
         return warnings
@@ -146,20 +168,29 @@ class ConfigStore:
         path = Path(path) if path else self.path
         if path is None:
             raise ValueError("no path given and no file loaded")
-        data = self.to_dict()
+        current = self.to_dict()
+        data = {s: dict(vals) for s, vals in current.items()}
+        for (s, k), (normal, layered) in self._layer.items():
+            if self.get(s, k) == layered:
+                data[s][k] = self.params(s)[k].to_yaml(normal)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(yaml.safe_dump(data, sort_keys=False, default_flow_style=False),
                         encoding="utf-8")
         self.path = path
-        self._saved = data
+        self._saved = current
         self._notify()
         return path
 
     def revert(self) -> list[str]:
+        layer = self._layer_data
+        warnings = []
         if self.path and self.path.exists():
-            return self.load(self.path)
-        self.reset_defaults()
-        return []
+            warnings = self.load(self.path)
+        else:
+            self.reset_defaults()
+        if layer:
+            self.apply_layer(layer)             # its warnings were shown at the start
+        return warnings
 
     def reset_defaults(self, section: str | None = None, notify: bool = True) -> None:
         sections = [section] if section else list(self._sections)

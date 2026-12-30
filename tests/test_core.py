@@ -222,7 +222,7 @@ def test_ungrouped_pipeline_keeps_flat_numbers():
 
 
 def test_label_text_for_every_measurement():
-    from dip.core import BBox, Circle, Contour, Line, Mask, Points, Text
+    from dip.core import BBox, Circle, Circles, Contour, Line, Mask, Points, Text
     cnt = np.array([[0, 0], [10, 0], [10, 10], [0, 10]], np.int32).reshape(-1, 1, 2)
     cases = [
         (Scalar(132.44), "132.4"),
@@ -232,6 +232,7 @@ def test_label_text_for_every_measurement():
         (Line(0, 0, 3, 4), "len 5.0, 53.1°"),
         (Contour(cnt), "area 100"),
         (Points(np.zeros((7, 2))), "n=7"),
+        (Circles(np.zeros((7, 3))), "n=7"),
         (Text("hello"), "hello"),
         (Mask(np.array([[0, 255], [0, 0]], np.uint8)), "coverage 25.0%"),
     ]
