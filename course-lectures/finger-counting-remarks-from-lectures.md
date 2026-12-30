@@ -1,0 +1,8 @@
+- use HSV, Hue is invariant to skin tone
+- to seperate hands from background - threshold can be used.
+- then use gradients for for edges.
+- angle histograms can be used to detect dominant direction and to be invariant to rotations.
+- ways to count fingers:
+-- count local minimas and local maximas on the top part of hand.
+-- create a feature representaiton and use machine learning classifiers.
+--- use cross validation when training
