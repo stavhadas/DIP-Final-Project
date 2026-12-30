@@ -22,6 +22,31 @@ Course constraints:
 
 `pipelines/example.py` and `apps/example.py` stay as framework examples (blob tracking). The user tunes the example's `frequency_hz` by hand, so don't change it.
 
+`pipelines/air_synth.py` is the real pipeline, built one group at a time. The planned groups are preprocessing → glove_detection → right_hand / left_hand → output. See the architecture overview for which are built. Until the Air Synth app exists, plain `main.py` still starts the example, so run it with `--pipeline air_synth`.
+
+Rules for every Air Synth stage:
+- It must work for new people and rooms. The player never trains the system, and calibration is only a fallback.
+- Choose its algorithms from the course material (see below).
+- Check and tune it live with the webcam. The preliminary report's images are illustrations, not test or tuning data.
+
+**Use the course lectures when designing the pipeline.** Before you plan or change a stage, or choose a block's algorithm, read the relevant files in `course-lectures/`. Don't rely on memory of what a DIP course usually covers.
+- Always read `finger-counting-remarks-from-lectures.md`: the lecturer's remarks that apply to this project. Follow them, or say in the plan why not.
+- Then read the lectures on the stage's subject:
+
+| Lecture | Useful for |
+| --- | --- |
+| `Class2-Filters`, `DIP_class1-3_summary` | filtering, denoising |
+| `Class3-Pyramids-Color` | color spaces (HSV), pyramids |
+| `Class4`, `Class5`, `Class6` | frequency, DCT, wavelets |
+| `Class7_Hough_Edges` | edges (Canny), Hough lines and circles |
+| `Class8-descriptors` | corners, SIFT, HOG, matching |
+| `Class9-Geometry` | geometric transforms |
+| `Class10-supervised-ML` | SVM, k-NN, decision trees, cross-validation |
+
+- List the folder first, since new lectures get added. To search the PDFs, run `pdftotext -layout` into the scratchpad. Look at the page itself when a slide is mostly images or equations.
+- For each block, compare the options from the lectures and prefer a taught algorithm. Cite the lecture file and page in the stage's plan, the block doc and the overview's "Course-material mapping" table.
+- Syllabus subjects not lectured yet (e.g. morphology, segmentation, video) are allowed: mark them "syllabus, not lectured yet". Mark anything outside the syllabus "not taught" and say why it is needed.
+
 **Docs map:**
 
 | Path | Contents |
@@ -32,6 +57,7 @@ Course constraints:
 | `docs/002 - Algo Pipeline/architecture_overview.md` | major stages (groups) and substages (blocks), plus the pipeline → app interface contract |
 | `docs/002 - Algo Pipeline/blocks/` | one doc per block, copied from `_template.md` and listed in `blocks/README.md` |
 | `docs/003 - Game/README.md` | how to play, and the app implementation |
+| `docs/preliminary-report/` | the report submitted to the course |
 
 Several sections are still `> TODO:` skeletons. Rules for docs:
 - Before changing a subsystem, read its page.
@@ -49,20 +75,25 @@ Use **virtualenv (`python -m venv .venv`), not uv**. This is Windows, Python 3.1
 .\.venv\Scripts\python.exe -m pytest                                    # all tests
 .\.venv\Scripts\python.exe -m pytest tests/test_core.py::test_name      # single test
 .\.venv\Scripts\python.exe main.py                                      # default app (apps.DEFAULT_APP) on its pipeline, webcam
+.\.venv\Scripts\python.exe main.py --pipeline air_synth                 # the Air Synth pipeline, no app
 .\.venv\Scripts\python.exe main.py --source synthetic                   # no camera (moving ball, exports cam.truth)
 .\.venv\Scripts\python.exe main.py --headless --source synthetic --frames 200   # per-stage timing table
-.\.venv\Scripts\python.exe main.py --list                               # registered pipelines/blocks
+.\.venv\Scripts\python.exe main.py --list                               # registered pipelines and apps
 ```
 
 `main.py` options:
 - `--app NAME` (default `apps.DEFAULT_APP`; `none` = pipeline only)
 - `--pipeline NAME` (default: the app's `pipeline`; given alone, it runs that pipeline with no app)
-- `--source` (camera index, file, folder or `synthetic`)
+- `--source` (`camera`, `camera:N`, `synthetic`, a video or image file, or an image folder; a bare index like `1` is rejected)
 - `--mode debug|prod`
 - `--config` (default `configs/<pipeline>.yaml`)
 - `--preset`
 
 There is no linter configured. Tests need no camera or display.
+
+The overrun tests in `tests/test_config_recorder_runner.py` measure real time and sometimes fail on a busy machine. Rerun a failing one alone before treating it as a regression.
+
+The installed OpenCV (5.1) has no `cv2.ml` (SVM, k-NN...) and no `HOGDescriptor`. Those need another library or our own code.
 
 **GUI verification without a screen:**
 - set `QT_QPA_PLATFORM=offscreen`
@@ -92,6 +123,7 @@ Text renders as boxes offscreen. See `docs/000 - Infrastructure/testing.md`. Put
 - Each block declares a nested `Params(ParamSet)` with typed params (`Float`, `Int`, `Bool`, `Choice`, `Str`, `Color`, `IntRange`).
 - `ConfigStore` (`dip/config/store.py`) holds the sections `pipeline` plus one per stage. GUI edits are *pending* and get applied atomically between frames (`ParamSet._swap`). Blocks read `self.p.x`.
 - Configs and presets are YAML. Load tolerates unknown or missing keys and reports them as warnings.
+- Values in `configs/<pipeline>.yaml` override the ones in code, so changing a param in a block or pipeline has no effect while the YAML sets it.
 
 **Measurements:**
 - `ctx.measure(name, value)` publishes typed measurements (`dip/core/measurements.py`). Each type can:
@@ -120,7 +152,7 @@ Text renders as boxes offscreen. See `docs/000 - Infrastructure/testing.md`. Put
 
 **Registry:**
 - `@register_block`, `@register_pipeline("name")` and `@register_app("name")` register blocks, pipelines and apps.
-- Every module in `pipelines/` and `apps/` is imported automatically by `discover()`.
+- Every module in `pipelines/` and `apps/` is imported automatically by `discover()`. `dip/blocks/` is not: export new blocks from `dip/blocks/__init__.py`.
 
 **GUI (`dip/gui`, PySide6 + pyqtgraph):**
 - `main_window.py` switches between the prod view and the debug widget (F1).

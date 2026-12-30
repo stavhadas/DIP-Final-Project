@@ -4,3 +4,4 @@ __pycache__/
 .pytest_cache/
 recordings/
 *.csv
+.claude/settings.local.json
